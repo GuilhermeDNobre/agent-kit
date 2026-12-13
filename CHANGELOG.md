@@ -4,6 +4,13 @@
 
 ### Added
 
+- **`agent-kit status`**: the project's state as JSON — installed or not, layout, git branch and
+  uncommitted changes, runtime, each role's model and whether it is configured, validation errors,
+  runs (open or not), the environment dependencies listed in `.dev/mapa.md`, and `next`:
+  `install`, `upgrade`, `fix-config`, `configure-workers`, `resume-run` or `ready`, with a `hint`.
+- The OpenBot porter prepares a project through a T3 thread: it runs `agent-kit status` there and,
+  with the user's yes, installs agent-kit, runs `/configurar-worker` (relaying its questions) or
+  offers to resume an open run.
 - **OpenBot porter.** `install --target openbot` writes `.agent-kit/openbot/porteiro/`: `descricao.md`
   (fits OpenBot's 2 000-character description) and `AGENTS.md` (the rules), one porter per project.
   The porter opens the maestro's T3 threads over MCP with `runtimeMode: "full-access"`, follows them
