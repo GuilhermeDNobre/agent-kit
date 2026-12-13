@@ -2,9 +2,11 @@
 description: Ao fim de um PRD, transforma o que o ciclo ensinou em regras, ADRs, memória ou templates e gera o changelog. Rodado pelo Claude (orquestrador).
 ---
 
+> **Coordenador:** se ainda não leu `.agent-kit/coordinator.md` nesta sessão, leia agora (e o guia de runtime da primeira linha dele). Se você recebeu um brief, você é worker: não rode este comando.
+
 > **Executado por:** Claude (orquestrador), na worktree atual.
 > **Não delegue este comando a um worker**: mexe em `CLAUDE.md`, `AGENTS.md` e `.claude/**`.
-> Ver `CLAUDE.md` seção 1 (divisão de responsabilidades).
+> Ver `.agent-kit/coordinator.md` seção 1 (divisão de responsabilidades).
 > Roda depois do QA **aprovado** de um PRD.
 
 ---
@@ -51,10 +53,10 @@ Agrupe as causas repetidas: três bugs com a mesma origem são uma lição só.
 | Algo que vale para todo agente (stack, comandos, convenções) | `AGENTS.md` |
 | Algo que o worker precisa saber sempre | `docs/agents/worker.md` (e o `worker-brief-template.md`) |
 | Fato do ambiente ou preferência do usuário | memória (um arquivo por fato, ponteiro no `MEMORY.md`) |
-| Número ou comando desatualizado (contagem de testes, etc.) | `CLAUDE.md` |
+| Número ou comando desatualizado (contagem de testes, etc.) | `AGENTS.md` ou `.dev/mapa.md` |
 
 Prefira **atualizar** um arquivo existente a criar outro. Respeite a precedência
-`CLAUDE.md` > `AGENTS.md` > `.claude/rules/` e o idioma de cada arquivo (`AGENTS.md`, seção Idioma).
+`.agent-kit/coordinator.md` > `AGENTS.md` > `.claude/rules/` e o idioma de cada arquivo (`AGENTS.md`, seção Idioma).
 
 ## 3. Propor e aplicar
 
@@ -85,4 +87,4 @@ os arquivos alterados.
 - [ ] `CHANGELOG.md` atualizado
 - [ ] Seção "Lições do ciclo" registrada
 
-Commitar segue a regra do `CLAUDE.md` (só quando o usuário pedir).
+Commitar segue a regra do `.agent-kit/coordinator.md` (só quando o usuário pedir).

@@ -29,11 +29,49 @@ export async function readContextFiles(root, paths) {
   return files;
 }
 
+// Role → the self-contained role file whose body is inlined into briefs, so an agent on any
+// provider (Antigravity, Codex, Claude) works under the same role contract.
+export const ROLE_FILES = {
+  implementation: "construtor",
+  test: "construtor",
+  docs: "construtor",
+  debug: "construtor",
+  design: "construtor",
+  explorer: "explorador",
+  research: "explorador",
+  architect: "arquiteto",
+  pm: "arquiteto",
+  auditor: "auditor",
+  review: "auditor",
+  qa: "auditor",
+  system: "auditor",
+  uiux: "auditor",
+  security: "auditor",
+  "product-owner": "auditor",
+  verifier: "verificador",
+};
+
+const ROLE_LIMIT = 8000;
+
+export async function readRoleText(root, role) {
+  const name = ROLE_FILES[role];
+  if (!name) return null;
+  const path = join(root, ".claude", "agents", `${name}.md`);
+  if (!existsSync(path)) return null;
+  const text = (await readFile(path, "utf8")).replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "").trim();
+  return { name, path: `.claude/agents/${name}.md`, text: text.length > ROLE_LIMIT ? `${text.slice(0, ROLE_LIMIT)}\n\n[…papel truncado; leia o arquivo inteiro]` : text };
+}
+
+function roleSection(role) {
+  if (!role) return null;
+  return heading(`PAPEL — ${role.name}`, [`(de \`${role.path}\`; o brief prevalece em caso de conflito)`, "", role.text]);
+}
+
 export function hashBrief(text) {
   return createHash("sha256").update(text).digest("hex");
 }
 
-export function buildBrief({ run, task, attemptNumber, config, autonomy, contextFiles = [], completionNote }) {
+export function buildBrief({ run, task, attemptNumber, config, autonomy, contextFiles = [], completionNote, role = null }) {
   const project = config.project || {};
   const otherOwners = Object.values(run.tasks)
     .filter((other) => other.id !== task.id && ACTIVE_TASK_STATES.includes(other.state))
@@ -41,6 +79,7 @@ export function buildBrief({ run, task, attemptNumber, config, autonomy, context
   const sections = [
     `# Brief — ${run.id} / ${task.id}: ${task.title} (tentativa ${attemptNumber})`,
     "Você é um **worker**. Este brief é todo o contexto que você recebe: não existe conversa anterior. Siga-o à risca.",
+    roleSection(role),
     heading("OBJETIVO", [`Entregar a tarefa **${task.id} — ${task.title}**.`, run.objective ? `Objetivo do workflow: ${run.objective}` : null]),
     heading("CONTEXTO DO PROJETO", [
       bullet(`Projeto: ${project.name || "(ver AGENTS.md)"}${project.description ? ` — ${project.description}` : ""}`),
@@ -129,7 +168,7 @@ function validationLines(task) {
 
 function fixSection(fix) {
   if (!fix) return null;
-  const titles = { checks: "a validação independente falhou", review: "o review reprovou", worker: "a tentativa anterior falhou", lost: "a tentativa anterior se perdeu", blocker: "um bloqueio foi resolvido" };
+  const titles = { "final-audit": "a auditoria final reprovou o diff do run", checks: "a validação independente falhou", review: "o review reprovou", worker: "a tentativa anterior falhou", lost: "a tentativa anterior se perdeu", blocker: "um bloqueio foi resolvido" };
   const lines = [
     `Esta é uma tentativa de correção: ${titles[fix.kind] || fix.kind} (tentativa ${fix.fromAttempt}).`,
     "",
@@ -153,9 +192,48 @@ const GATE_INSTRUCTIONS = {
   uiux: ["Confira estados (vazio, carregando, erro), responsividade, acessibilidade WCAG 2.2 e consistência visual."],
   security: ["Confira autenticação, autorização, validação de entrada, segredos, dados pessoais (PII) e LGPD."],
   "product-owner": ["Avalie **cada** critério de aceite, um por um, com evidência concreta; preencha `criteria` para todos."],
+  auditor: [
+    "Eixo 1 — conformidade: cada critério de aceite, um por um, com evidência `arquivo:linha`; preencha `criteria` para todos.",
+    "Eixo 2 — qualidade: só achados com cenário de falha concreto (entrada → resultado errado). Sem elogios.",
+    "Você julga, não conserta: não edite nada, nem para 'aproveitar'.",
+  ],
 };
 
-export function buildGateBrief({ run, task, attempt, gate, gateConfig, config, completionNote }) {
+const AUDIT_INSTRUCTIONS = GATE_INSTRUCTIONS.auditor;
+
+export function buildFinalAuditBrief({ run, config, diffPath, completionNote, role = null }) {
+  const tasks = run.order.map((id) => run.tasks[id]).filter((task) => task.state === "completed");
+  const sections = [
+    `# Auditoria final — ${run.id}${run.level ? ` (nível ${run.level})` : ""}`,
+    "Você é o **auditor**, independente de quem implementou. Este brief é todo o seu contexto. **Não altere nenhum arquivo**: leia, rode comandos de verificação e reporte. Uma auditoria sobre o diff inteiro do run, não por tarefa.",
+    roleSection(role),
+    heading("OBJETIVO DO RUN", [run.objective || "(sem objetivo registrado)"]),
+    heading("FOCO", AUDIT_INSTRUCTIONS.map(bullet)),
+    heading("O QUE MUDOU", [
+      diffPath ? bullet(`Diff completo do run: \`${diffPath}\` (leia o arquivo; não peça o diff ao coordenador).`) : bullet("Sem git: leia os arquivos das tarefas abaixo e diga em `summary` que não havia diff."),
+      run.base ? bullet(`Base do run: \`${run.base}\`. Para conferir: \`git diff ${run.base}\` e \`git status --porcelain\`.`) : null,
+      bullet(`Projeto: ${config.project?.name || "ver AGENTS.md"}. Leia \`AGENTS.md\` e as regras em \`.claude/rules/\`.`),
+    ]),
+    heading("TAREFAS E CRITÉRIOS", tasks.flatMap((task) => [
+      `**${task.id} — ${task.title}**${task.doc ? ` (\`${task.doc}\`)` : ""}`,
+      ...task.acceptance.map((item, index) => `  ${index + 1}. ${item}`),
+    ])),
+    heading("CHECAGENS FINAIS", run.finalChecks ? [bullet(`\`wf verify --final\`: ${run.finalChecks.passed ? "passou" : "falhou"}`)] : ["Ainda não rodaram; rode os comandos do projeto você mesmo se precisar de evidência."]),
+    heading("PROTOCOLO DE CONCLUSÃO", [
+      "Termine sua resposta final com **exatamente um** bloco `agent-kit-review` em JSON:",
+      "",
+      reviewExample(),
+      "",
+      bullet("`approved` só sem achados `blocker` ou `high`."),
+      bullet("`rejected` precisa de achados concretos: arquivo, linha, o que está errado, cenário de falha e correção sugerida em uma frase."),
+      bullet("Não declare nada que você não verificou."),
+      completionNote ? bullet(completionNote.replace("agent-kit-report", "agent-kit-review")) : null,
+    ]),
+  ];
+  return `${sections.filter(Boolean).join("\n\n").replace(/\n{3,}/g, "\n\n")}\n`;
+}
+
+export function buildGateBrief({ run, task, attempt, gate, gateConfig, config, completionNote, role = null }) {
   const report = attempt.report || {};
   const files = report.filesChanged?.length ? report.filesChanged : task.files;
   const checks = attempt.checks?.results || [];
@@ -163,6 +241,7 @@ export function buildGateBrief({ run, task, attempt, gate, gateConfig, config, c
   const sections = [
     `# Gate ${gateConfig.id} — ${run.id} / ${task.id}: ${task.title} (tentativa ${attempt.number})`,
     `Você é o validador **${gate.role}**, independente de quem implementou. Este brief é todo o seu contexto. **Não altere nenhum arquivo**: só leia, rode comandos de verificação e reporte.`,
+    roleSection(role),
     heading("FOCO", [gateConfig.focus || "", ...instructions.map(bullet)]),
     heading("O QUE FOI ENTREGUE", [
       bullet(`Resumo do worker: ${report.summary || "(sem relatório válido)"}`),

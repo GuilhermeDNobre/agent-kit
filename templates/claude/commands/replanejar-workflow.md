@@ -2,6 +2,8 @@
 description: Replaneja um run bloqueado ou com falhas - ajusta tarefas, dependências e escopo preservando o que já foi concluído. Rodado pelo coordenador.
 ---
 
+> **Coordenador:** se ainda não leu `.agent-kit/coordinator.md` nesta sessão, leia agora (e o guia de runtime da primeira linha dele). Se você recebeu um brief, você é worker: não rode este comando.
+
 > **Executado por:** coordenador (papel `architect`).
 > **Quando:** o run está `blocked`, uma tarefa esgotou o orçamento de tentativas, a verificação final
 > falhou, ou o plano se mostrou errado.

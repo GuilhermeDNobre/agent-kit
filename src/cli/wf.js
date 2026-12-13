@@ -3,7 +3,8 @@ import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { executorId, loadSettings, profileForTask, validateAutonomy, validateConfig, validateWorkflow } from "../core/config.js";
 import * as engine from "../core/engine.js";
-import { buildBrief, buildGateBrief, hashBrief, readContextFiles } from "../core/briefing.js";
+import { buildBrief, buildFinalAuditBrief, buildGateBrief, hashBrief, readContextFiles, readRoleText } from "../core/briefing.js";
+import { execFileSync } from "node:child_process";
 import { parseReport, parseReview } from "../core/report.js";
 import { runChecks, taskChecks } from "../core/verify.js";
 import { listRuns, loadRun, runExists, saveArtifact, saveRun } from "../core/store.js";
@@ -13,6 +14,7 @@ import { acknowledge, bindIssue } from "../trackers/linear-t3.js";
 
 const OPTIONS = {
   plan: { type: "string" },
+  level: { type: "string" },
   "from-linear": { type: "string" },
   objective: { type: "string" },
   profile: { type: "string" },
@@ -38,7 +40,7 @@ export const WF_HELP = `
 agent-kit wf — workflow state for the coordinator (JSON output).
 
   wf list
-  wf new <run> --plan <plan.json> [--objective <text>]      create a run (publishes to the tracker)
+  wf new <run> --plan <plan.json> [--level 1|2|3] [--objective <text>]  create a run (publishes to the tracker)
   wf new <run> --from-linear <ISSUE-ID>                       create a run from a Linear parent issue
   wf next <run>                                               what to dispatch, verify, review, reconcile
   wf dispatch <run> <task> [--profile <name>]                 write the brief, start an attempt, print the runtime call
@@ -49,6 +51,10 @@ agent-kit wf — workflow state for the coordinator (JSON output).
   wf verify <run> --final [--cwd <dir>]                       run every project check (nothing may be running)
   wf gate <run> <task> <gate>                                 brief + runtime call for a validation gate (qa, system, ...)
   wf review <run> <task> --gate <gate> --reviewer <id> (--file <review.md> | --verdict approved|rejected [--finding <text>]...)
+  wf audit <run>                                              final audit (levels 2-3): diff file + brief + runtime call
+  wf started <run> --final --ref <runtime-id>                 bind the final audit's runtime id
+  wf review <run> --final --reviewer <id> (--file <review.md> | --verdict approved|rejected [--finding <text>]...)
+  wf ruling <run> --text <decision>                           accept a run whose final audit is still rejected after the fix rounds
   wf lost <run> <task> --reason <text>                        the runtime confirmed the worker is gone
   wf takeover <run> <task>                                    the coordinator implements a failed/blocked task itself
   wf unblock <run> <task> --resolution <text>
@@ -73,10 +79,74 @@ export async function runWorkflowCommand(argv, { root = process.cwd(), out = con
   const handler = HANDLERS[command];
   if (!handler) throw new Error(`Unknown wf command "${command}"\n${WF_HELP.trim()}`);
   if (command !== "list" && !runId) throw new Error(`wf ${command} needs a run id`);
-  const result = await handler(context);
+  if (["review", "started"].includes(command) && values.final) return finish(await FINAL[command](context), out);
+  return finish(await handler(context), out);
+}
+
+function finish(result, out) {
   out(JSON.stringify(result.output, null, 2));
   return result.exitCode || 0;
 }
+
+function gitBase(root) {
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+function gitDiff(root, base) {
+  if (!base) return null;
+  const exclude = ["--", ".", ":(exclude).agent-kit/runs", ":(exclude).dev/trabalho"];
+  const git = (args) => execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] });
+  try {
+    const status = git(["status", "--porcelain", "--untracked-files=all", ...exclude]);
+    // Workers do not commit: new files are untracked, and `git diff <base>` would not show them.
+    const untracked = status.split(/\r?\n/).filter((line) => line.startsWith("?? ")).map((line) => line.slice(3).replace(/^"|"$/g, ""));
+    const added = untracked.map((file) => {
+      try {
+        return git(["diff", "--no-index", "-U10", "--", "/dev/null", file]);
+      } catch (error) {
+        return error.stdout || `(could not diff ${file})\n`;
+      }
+    });
+    return [
+      `# git diff --stat ${base}`, git(["diff", "--stat", base, ...exclude]),
+      "# git status --porcelain (?? = new file, shown in full at the end)", status,
+      `# git diff -U10 ${base}`, git(["diff", "-U10", base, ...exclude]),
+      untracked.length ? "# new files" : null, ...added,
+    ].filter((part) => part !== null).join("\n");
+  } catch {
+    return null;
+  }
+}
+
+const FINAL = {
+  async started(context) {
+    const run = await loadRun(context.root, context.runId);
+    const audit = engine.bindFinalAuditRef(run, need(context.values.ref, "--ref"), now());
+    return persist(context, run, { final: true, runtimeRef: audit.runtimeRef });
+  },
+
+  async review(context) {
+    const { root, values, settings, runId } = context;
+    const run = await loadRun(root, runId);
+    let review;
+    if (values.file) {
+      const text = await readFile(resolve(root, values.file), "utf8");
+      await saveArtifact(root, runId, `reviews/final.${(run.finalAudit?.rounds || 0) + 1}.md`, text);
+      const parsed = parseReview(text);
+      if (!parsed.valid) throw new Error(`Invalid review: ${parsed.errors.join("; ")}. Ask the auditor to resend its agent-kit-review block, or record the verdict with --verdict.`);
+      review = parsed.review;
+    } else {
+      review = { verdict: need(values.verdict, "--verdict or --file"), findings: values.finding || [] };
+    }
+    const findings = (review.findings || []).map((finding) => (typeof finding === "string" ? finding : [finding.severity && `[${finding.severity}]`, finding.file && `${finding.file}${finding.line ? `:${finding.line}` : ""}`, finding.description || finding.summary || JSON.stringify(finding)].filter(Boolean).join(" ")));
+    const result = engine.recordFinalAudit(run, { verdict: review.verdict, reviewer: need(values.reviewer, "--reviewer"), findings }, now(), settings.workflow);
+    return persist(context, run, { final: true, verdict: review.verdict, ...result });
+  },
+};
 
 function need(value, flag) {
   if (!value) throw new Error(`Missing ${flag}`);
@@ -128,8 +198,8 @@ const HANDLERS = {
     } else {
       plan = await readPlan(root, need(values.plan, "--plan <file>"));
     }
-    const run = engine.createRun({ id: runId, objective: values.objective, plan, runtime: settings.config.runtime, now: now(), completed });
-    const output = { run: run.id, state: run.state, waves: run.waves };
+    const run = engine.createRun({ id: runId, objective: values.objective, plan, runtime: settings.config.runtime, now: now(), completed, level: values.level, base: gitBase(root) });
+    const output = { run: run.id, level: run.level, base: run.base, state: run.state, waves: run.waves };
     if (!values["from-linear"] && !values["no-sync"]) {
       try {
         output.published = await createTracker(settings.config, context).publishPlan(run);
@@ -137,15 +207,15 @@ const HANDLERS = {
         output.published = { error: error.message };
       }
     }
-    output.next = engine.nextActions(run, settings.autonomy, now());
+    output.next = engine.nextActions(run, settings.autonomy, now(), settings.workflow);
     if (!output.published?.error) for (const event of run.events) event.synced = true;
     return persist(context, run, output);
   },
 
   async next(context) {
     const run = await loadRun(context.root, context.runId);
-    const output = engine.nextActions(run, context.settings.autonomy, now());
-    output.completion = engine.completionStatus(run, context.settings.autonomy, context.settings.config);
+    const output = engine.nextActions(run, context.settings.autonomy, now(), context.settings.workflow);
+    output.completion = engine.completionStatus(run, context.settings.autonomy, context.settings.config, context.settings.workflow);
     return persist(context, run, output);
   },
 
@@ -226,7 +296,7 @@ const HANDLERS = {
     const problems = adapter.validateProfile(profile, settings.config);
     if (problems.length) throw new Error(problems.join("\n"));
     const gate = engine.startGate(run, taskId, gateId, { profile: profile.name, executor: executorId(profile), now: now() });
-    const brief = buildGateBrief({ run, task, attempt, gate, gateConfig, config: settings.config, completionNote: adapter.completionNote });
+    const brief = buildGateBrief({ run, task, attempt, gate, gateConfig, config: settings.config, completionNote: adapter.completionNote, role: await readRoleText(root, gateConfig.role) });
     const briefPath = await saveArtifact(root, runId, `briefs/${safe(taskId)}.${attempt.number}.gate-${safe(gateId)}.md`, brief);
     const pseudoTask = { ...task, id: `${task.id}`, title: `gate ${gateId}: ${task.title}`, role: gateConfig.role };
     const pseudoAttempt = { ...attempt, briefPath, clientRequestId: `agent-kit:${run.id}:${task.id}:${attempt.number}:gate-${gateId}` };
@@ -258,6 +328,33 @@ const HANDLERS = {
       now()
     );
     return persist(context, run, { task: taskId, gate: values.gate || null, verdict: review.verdict, state: run.tasks[taskId].state, ...result });
+  },
+
+  async audit(context) {
+    const { root, settings, runId } = context;
+    const run = await loadRun(root, runId);
+    const role = settings.workflow.finalAudit?.role || "auditor";
+    const profile = profileForTask({ id: "final-audit", role }, settings.config);
+    const adapter = getAdapter(settings.config.runtime);
+    const problems = adapter.validateProfile(profile, settings.config);
+    if (problems.length) throw new Error(problems.join("\n"));
+    engine.startFinalAudit(run, { profile: profile.name, executor: executorId(profile), now: now(), workflow: settings.workflow });
+    const round = run.finalAudit.rounds + 1;
+    const diff = gitDiff(root, run.base);
+    const diffPath = diff ? await saveArtifact(root, runId, `final-audit.${round}.diff`, diff) : null;
+    const brief = buildFinalAuditBrief({ run, config: settings.config, diffPath, completionNote: adapter.completionNote, role: await readRoleText(root, role) });
+    const briefPath = await saveArtifact(root, runId, `briefs/final-audit.${round}.md`, brief);
+    const pseudoTask = { id: "final-audit", title: `auditoria final: ${run.objective || run.id}`.slice(0, 100), role, files: [] };
+    const pseudoAttempt = { number: round, briefPath, clientRequestId: `agent-kit:${run.id}:final-audit:${round}` };
+    const call = adapter.dispatch({ run, task: pseudoTask, attempt: pseudoAttempt, brief, profile, config: settings.config, gate: "final-audit" });
+    if (call.then) call.then = `agent-kit wf started ${run.id} --final --ref <runtime id>`;
+    return persist(context, run, { final: true, round, profile: profile.name, reviewer: executorId(profile), briefPath, diffPath, call });
+  },
+
+  async ruling(context) {
+    const run = await loadRun(context.root, context.runId);
+    const audit = engine.recordRuling(run, need(context.values.text, "--text"), now());
+    return persist(context, run, { final: true, status: audit.status, ruling: audit.ruling });
   },
 
   async lost(context) {
@@ -292,7 +389,7 @@ const HANDLERS = {
         output.published = { error: error.message };
       }
     }
-    output.next = engine.nextActions(run, context.settings.autonomy, now());
+    output.next = engine.nextActions(run, context.settings.autonomy, now(), context.settings.workflow);
     return persist(context, run, output);
   },
 
@@ -307,12 +404,14 @@ const HANDLERS = {
       output: {
         run: run.id,
         objective: run.objective,
+        level: run.level ?? null,
+        finalAudit: run.finalAudit ? { status: run.finalAudit.status, rounds: run.finalAudit.rounds, fixRounds: run.finalAudit.fixRounds } : null,
         state: run.state,
         runtime: run.runtime,
         tracker: run.tracker?.parent?.identifier || run.tracker?.kind || "local",
         tasks,
         unsyncedEvents: run.events.filter((event) => !event.synced).length,
-        completion: engine.completionStatus(run, context.settings.autonomy, context.settings.config),
+        completion: engine.completionStatus(run, context.settings.autonomy, context.settings.config, context.settings.workflow),
       },
     };
   },
@@ -336,7 +435,7 @@ const HANDLERS = {
 
   async complete(context) {
     const run = await loadRun(context.root, context.runId);
-    const status = engine.completeRun(run, context.settings.autonomy, context.settings.config, now());
+    const status = engine.completeRun(run, context.settings.autonomy, context.settings.config, now(), context.settings.workflow);
     return persist(context, run, { run: run.id, state: run.state, ...status }, status.complete ? 0 : 3);
   },
 
@@ -372,7 +471,7 @@ async function startTask(context, run, task, profileName) {
   if (problems.length) throw new Error(problems.join("\n"));
   const attemptNumber = task.attempts.length + 1;
   const contextFiles = await readContextFiles(root, [task.doc, ...task.context].filter(Boolean));
-  const brief = buildBrief({ run, task, attemptNumber, config: settings.config, autonomy: settings.autonomy, contextFiles, completionNote: adapter.completionNote });
+  const brief = buildBrief({ run, task, attemptNumber, config: settings.config, autonomy: settings.autonomy, contextFiles, completionNote: adapter.completionNote, role: await readRoleText(root, task.role) });
   const briefPath = await saveArtifact(root, run.id, `briefs/${safe(task.id)}.${attemptNumber}.md`, brief);
   const attempt = engine.startAttempt(run, task.id, {
     profile: profile.name,

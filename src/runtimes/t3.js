@@ -17,6 +17,9 @@ const T3_ROLES = {
   pm: "design",
   architect: "design",
   release: "general",
+  explorer: "research",
+  auditor: "review",
+  verifier: "test",
 };
 
 export const t3 = {
@@ -27,7 +30,9 @@ export const t3 = {
 
   validateProfile(profile) {
     const errors = [];
-    if (profile.provider !== "coordinator" && !profile.model) {
+    if (!profile.provider) {
+      errors.push(`profile "${profile.name}" has no provider; run /configurar-worker (uses orchestrator_capabilities)`);
+    } else if (profile.provider !== "coordinator" && !profile.model) {
       errors.push(`profile "${profile.name}" has no model; run /configurar-worker (uses orchestrator_capabilities)`);
     }
     return errors;

@@ -21,9 +21,21 @@ test("the default configuration is valid and only warns about unset models", () 
   const config = defaultConfig();
   const result = validateConfig(config);
   assert.deepEqual(result.errors, []);
-  assert.ok(result.warnings.every((warning) => /model is not set/.test(warning)));
+  assert.ok(result.warnings.every((warning) => /(model|provider) is not set/.test(warning)));
   assert.deepEqual(validateAutonomy(defaultAutonomy(), config).errors, []);
   assert.deepEqual(validateWorkflow(defaultWorkflow(), config).errors, []);
+});
+
+test("profiles name capability tiers, never a provider or model; an unknown tier is an error", () => {
+  const config = defaultConfig();
+  for (const [name, profile] of Object.entries(config.profiles)) {
+    assert.ok(["frontier", "strong", "standard", "fast"].includes(profile.tier), name);
+    if (name !== "coordinator") assert.equal(profile.provider, null, name);
+  }
+  assert.equal(config.roles.auditor, "validator");
+  assert.equal(config.roles.explorer, "fast");
+  config.profiles.fast.tier = "huge";
+  assert.match(validateConfig(config).errors.join(), /tier must be one of/);
 });
 
 test("the coordinator owns pm, architect and release; secondary roles map to worker profiles", () => {

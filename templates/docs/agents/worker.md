@@ -6,7 +6,10 @@ is configured in `.agent-kit/config.json`; how it is launched depends on the run
 tool- and runtime-agnostic.
 
 You receive a **brief**. It is your whole context: you have no access to the coordinator's
-conversation. Read `AGENTS.md` and the applicable `.claude/rules/` files before starting. On
+conversation. The brief inlines your **role** (construtor, auditor, explorador or verificador, from
+`.claude/agents/`); follow it. Never read `.agent-kit/coordinator.md` — that contract is not yours.
+Project memory is in `.dev/` (`mapa.md`, `glossario.md`, `adr/`); when you write an artifact, use
+the format in `.dev/README.md`. Read `AGENTS.md` and the applicable `.claude/rules/` files before starting. On
 conflict, the brief wins over this file, and this file wins over `AGENTS.md`.
 
 ## 1. What you own

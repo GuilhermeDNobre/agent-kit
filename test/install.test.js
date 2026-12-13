@@ -131,12 +131,22 @@ test("creates nested directories that do not exist yet", async () => {
   assert.ok(existsSync(join(dir, ".claude", "commands", "executar-task.md")));
 });
 
-test("CLAUDE.md imports AGENTS.md and the selected runtime guide, and starts with the setup notice", async () => {
+test("CLAUDE.md stays neutral; the coordinator contract references the runtime guide and starts with the setup notice", async () => {
   const dir = await freshDir("agent-kit-claude-");
   await installInto(dir, "greenfield");
   const claudeMd = await readFile(join(dir, "CLAUDE.md"), "utf8");
-  assert.match(claudeMd, /^@AGENTS\.md\r?\n@\.agent-kit\/runtime\/t3\.md\r?\n/);
-  assert.match(claudeMd, /<!--WORKER-SETUP-->[\s\S]*\/configurar-worker[\s\S]*<!--\/WORKER-SETUP-->/);
+  assert.match(claudeMd, /^@AGENTS\.md\r?\n/);
+  assert.doesNotMatch(claudeMd, /runtime\/|wf dispatch|Maestro|classify/i);
+  const coordinator = await readFile(join(dir, ".agent-kit", "coordinator.md"), "utf8");
+  assert.match(coordinator, /^@\.agent-kit\/runtime\/t3\.md\r?\n/);
+  assert.match(coordinator, /<!--WORKER-SETUP-->[\s\S]*\/configurar-worker[\s\S]*<!--\/WORKER-SETUP-->/);
+  for (const role of ["maestro", "explorador", "arquiteto", "construtor", "auditor", "verificador"]) {
+    assert.ok(existsSync(join(dir, ".claude", "agents", `${role}.md`)), role);
+  }
+  const maestro = await readFile(join(dir, ".claude", "agents", "maestro.md"), "utf8");
+  assert.doesNotMatch(maestro.split("---")[1], /^tools:/m, "the maestro keeps every tool, including the runtime's MCP tools");
+  const settings = JSON.parse(await readFile(join(dir, ".claude", "settings.json"), "utf8"));
+  assert.equal(settings.agent, undefined, "an agent setting would turn Claude workers in the same checkout into coordinators");
   assert.ok(existsSync(join(dir, ".agent-kit", "runtime", "t3.md")));
   assert.ok(existsSync(join(dir, ".agent-kit", "runtime", "orca.md")), "both guides ship so the runtime can follow the session");
 });
@@ -144,8 +154,8 @@ test("CLAUDE.md imports AGENTS.md and the selected runtime guide, and starts wit
 test("the orca runtime imports the orca guide, which uses worker-start and forbids polling", async () => {
   const dir = await freshDir("agent-kit-orca-");
   await installInto(dir, "greenfield", async () => "skip", "orca");
-  const claudeMd = await readFile(join(dir, "CLAUDE.md"), "utf8");
-  assert.match(claudeMd, /^@AGENTS\.md\r?\n@\.agent-kit\/runtime\/orca\.md\r?\n/);
+  const coordinator = await readFile(join(dir, ".agent-kit", "coordinator.md"), "utf8");
+  assert.match(coordinator, /^@\.agent-kit\/runtime\/orca\.md\r?\n/);
   const guide = await readFile(join(dir, ".agent-kit", "runtime", "orca.md"), "utf8");
   assert.match(guide, /worker-start --environment local --spec-file/);
   assert.match(guide, /poll `orca orchestration check`/);

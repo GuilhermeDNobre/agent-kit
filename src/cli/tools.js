@@ -2,7 +2,7 @@ import { parseArgs } from "node:util";
 import { readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { CONFIG_DIR, RUNTIMES, loadSettings, validateAutonomy, validateConfig, validateWorkflow } from "../core/config.js";
+import { CONFIG_DIR, RUNTIMES, TIERS, loadSettings, validateAutonomy, validateConfig, validateWorkflow } from "../core/config.js";
 import { assertPlan } from "../core/engine.js";
 import { classifyCommand, classifyWrite } from "../core/policy.js";
 import { executionWaves } from "../core/dag.js";
@@ -45,6 +45,16 @@ export async function runPolicy(argv, { root = process.cwd(), out = console.log 
   const verdict = values.path ? classifyWrite(values.path, autonomy) : classifyCommand(positionals.slice(1).join(" "), autonomy);
   out(JSON.stringify(verdict, null, 2));
   return verdict.decision === "allow" ? 0 : 3;
+}
+
+export async function runRoles(_argv, { root = process.cwd(), out = console.log } = {}) {
+  const { config } = await loadSettings(root);
+  const rows = Object.entries(config.roles || {}).map(([role, profileName]) => {
+    const profile = config.profiles?.[profileName] || {};
+    return { role, profile: profileName, tier: profile.tier || null, provider: profile.provider || null, model: profile.model || null, options: profile.options || {} };
+  });
+  out(JSON.stringify({ tiers: TIERS, roles: rows }, null, 2));
+  return 0;
 }
 
 export async function runRuntimes(_argv, { out = console.log } = {}) {
@@ -93,16 +103,28 @@ async function setRuntime(root, name, out) {
     if (name === "orca" && !config.tracker.linear.teamKey) notes.push("set tracker.linear.teamKey (orca linear team list) — Linear through Orca needs it");
   }
   await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+  // 0.5+: the guide is referenced by the coordinator contract. 0.4 projects import it from CLAUDE.md.
+  const coordinatorPath = join(root, CONFIG_DIR, "coordinator.md");
   const claudePath = join(root, "CLAUDE.md");
-  let claudeMd = "missing";
+  let coordinator = "missing";
+  let claudeMd = "unchanged";
+  if (existsSync(coordinatorPath)) {
+    const text = await readFile(coordinatorPath, "utf8");
+    const next = withRuntimeImport(text, name);
+    coordinator = next === text ? "unchanged" : "updated";
+    if (next !== text) await writeFile(coordinatorPath, next, "utf8");
+  }
   if (existsSync(claudePath)) {
     const text = await readFile(claudePath, "utf8");
-    const next = withRuntimeImport(text, name);
-    claudeMd = next === text ? "unchanged" : "updated";
-    if (next !== text) await writeFile(claudePath, next, "utf8");
-  }
+    const hasImport = text.split(/\r?\n/).some((line) => RUNTIME_IMPORT.test(line));
+    if (hasImport || coordinator === "missing") {
+      const next = withRuntimeImport(text, name);
+      claudeMd = next === text ? "unchanged" : "updated";
+      if (next !== text) await writeFile(claudePath, next, "utf8");
+    }
+  } else if (coordinator === "missing") claudeMd = "missing";
   const guide = join(CONFIG_DIR, "runtime", `${name}.md`);
   if (!existsSync(join(root, guide))) notes.push(`${guide} is missing; run agent-kit init again (existing files are kept) to write it`);
-  out(JSON.stringify({ runtime: name, previous, claudeMd, notes }, null, 2));
+  out(JSON.stringify({ runtime: name, previous, coordinator, claudeMd, notes }, null, 2));
   return 0;
 }

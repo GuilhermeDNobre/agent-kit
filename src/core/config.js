@@ -23,8 +23,17 @@ export const ROLES = [
   "product-owner",
   "review",
   "release",
+  "explorer",
+  "auditor",
+  "verifier",
 ];
+export const LEVELS = [0, 1, 2, 3];
+// Tags that raise a task to per-task review whatever the run level (estrutura-agentes "gatilhos").
+export const DEFAULT_TRIGGERS = ["security", "auth", "money", "schema", "migration", "data", "public-contract", "infra"];
 export const PROFILE_NAMES = ["coordinator", "fast", "standard", "advanced", "validator"];
+// Capability tiers. Profiles name a tier; models are chosen per machine from the runtime's live
+// catalogue (/configurar-worker), so the library never hard-codes a model.
+export const TIERS = ["frontier", "strong", "standard", "fast"];
 const COORDINATOR = "coordinator";
 
 export function defaultConfig({ runtime = "t3", checks = [] } = {}) {
@@ -54,15 +63,16 @@ export function defaultConfig({ runtime = "t3", checks = [] } = {}) {
     },
     checks,
     profiles: {
-      fast: workerProfile("Cheap, simple work: docs, boilerplate, mechanical edits"),
-      standard: workerProfile("Everyday implementation and tests"),
-      advanced: workerProfile("Complex implementation and debugging"),
-      validator: workerProfile("Independent validation gates: QA, system, UI/UX, security, product owner"),
+      fast: workerProfile("fast", "Cheap, mechanical work: exploration, verification, docs, boilerplate"),
+      standard: workerProfile("standard", "Everyday implementation and tests (the builder)"),
+      advanced: workerProfile("frontier", "Hard implementation and debugging; the top of the retry ladder"),
+      validator: workerProfile("strong", "Independent review: per-task gates and the final audit; a different model from the builders"),
       coordinator: {
         provider: COORDINATOR,
+        tier: "frontier",
         model: null,
         options: {},
-        description: "The coordinator session itself (Claude Opus): runs the step, no delegation",
+        description: "The coordinator session itself: runs the step, no delegation",
       },
     },
     roles: {
@@ -81,6 +91,9 @@ export function defaultConfig({ runtime = "t3", checks = [] } = {}) {
       "product-owner": "validator",
       review: "validator",
       release: "coordinator",
+      explorer: "fast",
+      auditor: "validator",
+      verifier: "fast",
     },
     runtimes: {
       t3: { isolation: "shared" },
@@ -89,8 +102,8 @@ export function defaultConfig({ runtime = "t3", checks = [] } = {}) {
   };
 }
 
-function workerProfile(description) {
-  return { provider: "antigravity", model: null, options: {}, description };
+function workerProfile(tier, description) {
+  return { provider: null, tier, model: null, options: {}, description };
 }
 
 export function defaultAutonomy() {
@@ -162,6 +175,36 @@ function isObject(value) {
 
 export function defaultWorkflow() {
   return {
+    version: 2,
+    // Ceremony scales with the level; evidence never does. Level 0 never creates a run.
+    levels: {
+      1: { taskGates: "on-trigger", finalAudit: false, fixRounds: 1, description: "Direct: one builder, no plan; review only when a trigger tag is present" },
+      2: { taskGates: "on-trigger", finalAudit: true, fixRounds: 1, description: "Feature: explorer, plan, builders, one audit over the whole diff" },
+      3: { taskGates: "all", finalAudit: true, fixRounds: 2, description: "Architectural: spec and plan gates, audit per task plus a final audit" },
+    },
+    triggers: DEFAULT_TRIGGERS,
+    phases: [
+      { id: "explore", role: "explorer", levels: [2, 3], output: ".dev/briefings/<slug>.md" },
+      { id: "spec", role: "architect", levels: [3], commands: ["/criar-prd", "/criar-techspec"], output: "tasks/prd-<slug>/" },
+      { id: "plan", role: "architect", levels: [2, 3], commands: ["/criar-tasks", "/analisar-consistencia"], output: "tasks/prd-<slug>/plan.json" },
+      { id: "implement", role: "implementation", levels: [1, 2, 3], commands: ["/executar-task", "/executar-bugfix"] },
+      { id: "verify", role: "verifier", levels: [1, 2, 3], output: ".dev/evidencias/<slug>.md" },
+      { id: "audit", role: "auditor", levels: [2, 3], output: ".dev/revisoes/<slug>-<n>.md" },
+      { id: "release", role: "release", commands: ["/executar-release"], requiresApproval: true },
+    ],
+    gates: [
+      { id: "audit", role: "auditor", when: "always", focus: "Two axes: conformity with the plan (every acceptance criterion, with file:line evidence) and code quality (concrete failure scenario per finding)" },
+      { id: "uiux", role: "uiux", when: "tag:ui", focus: "UI states, responsiveness, accessibility (WCAG 2.2), consistency with the design system" },
+      { id: "security", role: "security", when: "tag:security", focus: "Authentication, authorization, input validation, secrets, PII and LGPD" },
+    ],
+    finalAudit: { role: "auditor", focus: "The whole diff of the run, in two axes: conformity with the plan and the objective, and code quality across tasks (interfaces, duplication, missing tests)" },
+  };
+}
+
+// The 0.4 pipeline (every gate on every task, no levels). Projects created before 0.5 keep it in
+// their own workflow.json; it is also the fixture for the gate-mechanics tests.
+export function legacyWorkflow() {
+  return {
     version: 1,
     phases: [
       { id: "spec", role: "pm", commands: ["/criar-prd"], output: "tasks/prd-<slug>/prd.md" },
@@ -179,6 +222,12 @@ export function defaultWorkflow() {
       { id: "acceptance", role: "product-owner", when: "always", after: ["qa", "system", "uiux", "security"], focus: "Every acceptance criterion, one by one, with evidence" },
     ],
   };
+}
+
+export function levelSettings(workflow, level) {
+  if (level === null || level === undefined) return null;
+  const entry = workflow?.levels?.[level] ?? workflow?.levels?.[String(level)];
+  return entry || defaultWorkflow().levels[level] || null;
 }
 
 export async function loadSettings(root) {
@@ -199,6 +248,14 @@ export async function loadSettings(root) {
 
 export function validateWorkflow(workflow, config) {
   const errors = [];
+  for (const [key, level] of Object.entries(workflow?.levels || {})) {
+    if (!["1", "2", "3"].includes(String(key))) errors.push(`levels.${key}: only levels 1, 2 and 3 create runs`);
+    if (!["all", "on-trigger", "none"].includes(level?.taskGates)) errors.push(`levels.${key}.taskGates must be "all", "on-trigger" or "none"`);
+    if (typeof level?.finalAudit !== "boolean") errors.push(`levels.${key}.finalAudit must be true or false`);
+    if (level?.fixRounds !== undefined && (!Number.isInteger(level.fixRounds) || level.fixRounds < 0)) errors.push(`levels.${key}.fixRounds must be an integer >= 0`);
+  }
+  if (workflow?.triggers !== undefined && !Array.isArray(workflow.triggers)) errors.push("triggers must be an array of tags");
+  if (workflow?.finalAudit?.role && !ROLES.includes(workflow.finalAudit.role)) errors.push(`finalAudit has unknown role "${workflow.finalAudit.role}"`);
   const gates = workflow?.gates;
   if (!Array.isArray(gates) || gates.length === 0) return { errors: ["gates must be a non-empty array"], warnings: [] };
   const ids = new Set(gates.map((gate) => gate.id));
@@ -224,8 +281,9 @@ export function validateConfig(config) {
     if (!check?.name || !check?.command) errors.push(`checks[${index}] needs name and command`);
   }
   for (const [name, profile] of Object.entries(config.profiles || {})) {
-    if (!profile?.provider) errors.push(`profiles.${name}.provider is required`);
-    else if (profile.provider !== COORDINATOR && !profile.model) {
+    if (profile?.tier !== undefined && !TIERS.includes(profile.tier)) errors.push(`profiles.${name}.tier must be one of ${TIERS.join(", ")}`);
+    if (!profile?.provider) warnings.push(`profiles.${name}.provider is not set — run /configurar-worker before dispatching`);
+    else if (profile.provider !== COORDINATOR && !profile.model && !profile.options?.agentDefaultModel) {
       warnings.push(`profiles.${name}.model is not set — run /configurar-worker before dispatching`);
     }
   }

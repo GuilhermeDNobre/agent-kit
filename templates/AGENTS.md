@@ -3,14 +3,19 @@
 Shared contract for **every coding agent** in this repository, whatever the tool. It states what
 the project is and how code is written here. It does not assign roles:
 
-- the **coordinator** role lives in `CLAUDE.md`, which imports this file;
-- the **worker** role (implementers and validators) lives in `docs/agents/worker.md`. **If you were
-  launched with a brief, you are a worker: follow that file and your brief, not `CLAUDE.md`;**
+- the **coordinator** (Maestro) contract lives in `.agent-kit/coordinator.md` — only the
+  coordinator reads it; `CLAUDE.md` holds neutral facts every agent may load;
+- the six roles (maestro, explorador, arquiteto, construtor, auditor, verificador) live in
+  `.claude/agents/`; briefs inline the role you play;
+- the **worker** protocol (implementers and validators) lives in `docs/agents/worker.md`. **If you
+  were launched with a brief, you are a worker: follow that file and your brief, never
+  `.agent-kit/coordinator.md`;**
+- project memory (map, glossary, ADRs, briefings, reviews, evidence, diary) lives in `.dev/`;
 - coding standards live in `.claude/rules/` (see `.claude/rules/README.md`);
 - the role pipeline, autonomy limits and protected actions live in `.agent-kit/` (`workflow.json`,
   `autonomy.json`), and apply to every agent.
 
-On conflict: role file (`CLAUDE.md` or `docs/agents/worker.md`) > this file > `.claude/rules/`.
+On conflict: your brief > your role file (`.claude/agents/*.md`, `docs/agents/worker.md` or `.agent-kit/coordinator.md`) > this file > `.claude/rules/`.
 
 ## Project
 
@@ -86,7 +91,7 @@ These bias toward caution over speed. For trivial tasks, use judgment.
 
 Do not assume, do not hide confusion, surface tradeoffs. State assumptions explicitly; if multiple
 interpretations exist, present them instead of silently picking one. If something is unclear: a
-worker reports `blocked`; the coordinator follows the escalation rules in `CLAUDE.md` (decide and
+worker reports `blocked`; the coordinator follows the escalation rules in `.agent-kit/coordinator.md` (decide and
 record a reversible assumption, or ask).
 
 ### Simplicity first
@@ -127,7 +132,8 @@ when its output was observed in this session. Missing output means it did not ru
 ### Language
 
 - **English:** source code, identifiers, comments, commit messages, PR descriptions, `AGENTS.md`,
-  `CLAUDE.md`, `docs/agents/`.
+  `CLAUDE.md`, `docs/agents/`, `.agent-kit/coordinator.md`.
+- **Portuguese:** the role files in `.claude/agents/` and the `.dev/` artifacts.
 - **Portuguese:** `.claude/commands/`, `.claude/templates/`, `.claude/rules/`, and every generated
   process document (`prd.md`, `techspec.md`, `tasks.md`, `*_task.md`, `bugs.md`).
 - Conversation with the user follows the user's language.

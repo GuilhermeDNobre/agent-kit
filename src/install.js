@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { render } from "./render.js";
 
-const DOTTED = { claude: ".claude", "agent-kit": ".agent-kit" };
+const DOTTED = { claude: ".claude", "agent-kit": ".agent-kit", dev: ".dev" };
 // Every runtime guide is installed: the session that runs /configurar-worker decides the runtime,
 // and switching (agent-kit runtime set) only changes which guide CLAUDE.md imports.
 export async function planFiles(templatesDir) {
@@ -22,8 +22,9 @@ async function listFiles(dir) {
   return nested.flat().sort();
 }
 
+// npm drops files named .gitignore from published packages, so templates ship them as "gitignore".
 function toTargetPath(relativePath) {
-  const segments = relativePath.split(sep);
+  const segments = relativePath.split(sep).map((segment) => (segment === "gitignore" ? ".gitignore" : segment));
   if (DOTTED[segments[0]]) return [DOTTED[segments[0]], ...segments.slice(1)].join(sep);
   return relativePath;
 }

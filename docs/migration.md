@@ -1,3 +1,21 @@
+# Migrating from 0.4 to 0.5
+
+1. `npx @guilhermednobre/agent-kit@latest init -y` in the project: it adds `.claude/agents/`,
+   `.agent-kit/coordinator.md` and `.dev/`, and keeps every existing file.
+2. **Move the coordinator out of `CLAUDE.md`.** Your 0.4 `CLAUDE.md` holds the coordinator
+   contract, which Claude workers also load. Merge any project-specific edits into
+   `.agent-kit/coordinator.md`, then replace `CLAUDE.md` with the neutral template
+   (`init --force` on that file, or copy it from the package's `templates/CLAUDE.md`).
+3. **Levels (optional).** Your `workflow.json` keeps the 0.4 gates and runs without `--level`
+   behave exactly as before. To adopt levels, take the new `workflow.json` (`levels`, `triggers`,
+   `gates`, `finalAudit`) and start runs with `wf new … --level 2`.
+4. **Tiers.** Add `"tier"` to each profile in `config.json` (`advanced: frontier`,
+   `validator: strong`, `standard: standard`, `fast: fast`, `coordinator: frontier`) and map the new
+   roles: `"explorer": "fast"`, `"auditor": "validator"`, `"verifier": "fast"`. Then
+   `agent-kit roles` and `agent-kit validate`.
+
+Runs created with 0.4 have no level and keep the 0.4 behaviour.
+
 # Migrating from 0.3 to 0.4
 
 1. `npx @guilhermednobre/agent-kit@latest init -y` in the project: it adds the runtime guide you

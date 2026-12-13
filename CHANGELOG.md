@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.5.0 — unreleased
+
+Inspired by the *estrutura-agentes* method: ceremony proportional to the work, specialist roles,
+and agents that talk through files.
+
+### Added
+
+- **Levels 0–3.** The coordinator classifies every request and announces it. `wf new --level 1|2|3`
+  (level 0 never creates a run). `workflow.json` → `levels` sets, per level, whether tasks get
+  per-task gates (`all`, `on-trigger`, `none`), whether the run needs a final audit, and how many
+  fix rounds it allows. Trigger tags (`auth`, `security`, `money`, `schema`, `migration`, `data`,
+  `public-contract`, `infra`) give a task per-task gates at any level.
+- **Final audit.** `wf audit <run>` (diff file + brief + runtime call), `wf started <run> --final`,
+  `wf review <run> --final`, `wf ruling <run>`. A rejection adds one `fix-<n>` task with every
+  finding; after `fixRounds`, a recorded ruling or a replan. `wf complete` requires an approved or
+  ruled audit at levels 2–3.
+- **Six roles** in `.claude/agents/`: maestro, explorador, arquiteto, construtor, auditor,
+  verificador. Claude subagents by name; for any other provider the CLI inlines the role into the
+  brief (`## PAPEL`).
+- **Capability tiers.** Profiles carry `tier` (`frontier`, `strong`, `standard`, `fast`) and no
+  provider or model by default; `/configurar-worker` suggests models per tier from the runtime's
+  live catalogue. `agent-kit roles` prints role → profile → tier → model.
+- **`.dev/` project memory**: `README.md` (artifact contract, `## Resumo` ≤ 10 lines), `mapa.md`,
+  `glossario.md`, `adr/`, and `trabalho/` ignored by git.
+- **`agent-kit install --target t3|orca|global|openbot`**: init for a runtime (Orca also gets
+  `orca.yaml`), the specialist roles in `~/.claude/agents`, or paste-ready OpenBot agent
+  instructions in `.agent-kit/openbot/`.
+
+### Changed
+
+- **`CLAUDE.md` is neutral.** The coordinator contract moved to `.agent-kit/coordinator.md`, read
+  only by the coordinator (the maestro agent and every coordination command read it first).
+  Claude workers in the same checkout no longer load coordinator instructions. No `agent` setting
+  is written: it would turn those workers into coordinators too.
+- `agent-kit runtime set` updates the runtime line of `.agent-kit/coordinator.md` (and of
+  `CLAUDE.md` only in 0.4 projects that still import it).
+- Default gates: `audit` (two axes: conformity and quality), `uiux` (tag `ui`), `security`
+  (tag `security`). The 0.4 pipeline (`qa`, `system`, `acceptance`) is `legacyWorkflow()` and keeps
+  working in projects whose `workflow.json` has it.
+- Templates ship `.gitignore` files as `gitignore` (npm drops `.gitignore` from packages).
+
+
 ## 0.4.0 — unreleased
 
 ### Changed

@@ -4,7 +4,7 @@ description: Decompõe PRD e Tech Spec em tarefas incrementais, marcando as para
 
 > **Executado por:** Claude (orquestrador), na worktree atual.
 > **Não delegue este comando a um worker** — decomposição de tarefas e planejamento de paralelismo.
-> Ver `CLAUDE.md` seção 1 (divisão de responsabilidades).
+> Ver `.agent-kit/coordinator.md` seção 1 (divisão de responsabilidades).
 
 ---
 

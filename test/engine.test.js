@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as engine from "../src/core/engine.js";
-import { defaultAutonomy, defaultWorkflow } from "../src/core/config.js";
+import { defaultAutonomy, legacyWorkflow } from "../src/core/config.js";
 
 const T0 = "2026-11-23T10:00:00.000Z";
 const at = (minutes) => new Date(Date.parse(T0) + minutes * 60000).toISOString();
@@ -29,7 +29,7 @@ const okReport = { valid: true, errors: [], report: { outcome: "succeeded", summ
 const passed = { passed: true, skipped: false, results: [{ name: "t", passed: true, required: true }] };
 const failedChecks = { passed: false, skipped: false, results: [{ name: "unit", passed: false, required: true }] };
 
-function approveAll(run, id, autonomy, workflow = defaultWorkflow()) {
+function approveAll(run, id, autonomy, workflow = legacyWorkflow()) {
   const order = ["qa", "system", "uiux", "security", "acceptance"];
   const gates = engine.currentAttempt(run.tasks[id]).gates;
   for (const gate of order.filter((name) => gates[name])) {
@@ -37,7 +37,7 @@ function approveAll(run, id, autonomy, workflow = defaultWorkflow()) {
   }
 }
 
-function finish(run, id, autonomy, workflow = defaultWorkflow()) {
+function finish(run, id, autonomy, workflow = legacyWorkflow()) {
   dispatch(run, id);
   engine.recordReport(run, id, okReport, autonomy, T0);
   engine.recordChecks(run, id, passed, autonomy, T0, workflow);
@@ -74,7 +74,7 @@ test("a task waits while another task in review still owns its files", () => {
   const { run, autonomy } = newRun([{ id: "a", files: ["src/shared/**"] }, { id: "b", files: ["src/shared/b.ts"] }]);
   dispatch(run, "a");
   engine.recordReport(run, "a", okReport, autonomy, T0);
-  engine.recordChecks(run, "a", passed, autonomy, T0, defaultWorkflow());
+  engine.recordChecks(run, "a", passed, autonomy, T0, legacyWorkflow());
   const next = engine.nextActions(run, autonomy, T0);
   assert.deepEqual(next.dispatch, []);
   assert.deepEqual(next.waitingForFiles, ["b"]);
@@ -90,7 +90,7 @@ test("the happy path runs report, checks and every applicable gate before comple
   const { run, autonomy } = newRun([{ id: "a", tags: ["ui"] }]);
   dispatch(run, "a");
   assert.equal(engine.recordReport(run, "a", okReport, autonomy, T0).next, "verify");
-  assert.equal(engine.recordChecks(run, "a", passed, autonomy, T0, defaultWorkflow()).next, "review");
+  assert.equal(engine.recordChecks(run, "a", passed, autonomy, T0, legacyWorkflow()).next, "review");
   const gates = Object.keys(engine.currentAttempt(run.tasks.a).gates);
   assert.deepEqual(gates.sort(), ["acceptance", "qa", "system", "uiux"]);
   approveAll(run, "a", autonomy);
@@ -102,7 +102,7 @@ test("conditional gates follow tags and the acceptance gate waits for the others
   const { run, autonomy } = newRun([{ id: "a", tags: ["security"] }]);
   dispatch(run, "a");
   engine.recordReport(run, "a", okReport, autonomy, T0);
-  engine.recordChecks(run, "a", passed, autonomy, T0, defaultWorkflow());
+  engine.recordChecks(run, "a", passed, autonomy, T0, legacyWorkflow());
   const review = engine.nextActions(run, autonomy, T0).awaitingReview[0];
   assert.deepEqual(review.ready.sort(), ["qa", "security", "system"]);
   assert.deepEqual(review.waiting, ["acceptance"]);
@@ -113,7 +113,7 @@ test("a gate cannot be approved by the agent that implemented the task", () => {
   const { run, autonomy } = newRun([{ id: "a" }]);
   dispatch(run, "a");
   engine.recordReport(run, "a", okReport, autonomy, T0);
-  engine.recordChecks(run, "a", passed, autonomy, T0, defaultWorkflow());
+  engine.recordChecks(run, "a", passed, autonomy, T0, legacyWorkflow());
   assert.throws(() => engine.recordReview(run, "a", { gate: "qa", verdict: "approved", reviewer: WORKER }, autonomy, T0), /must be independent/);
 });
 
@@ -121,7 +121,7 @@ test("a rejected gate sends the task back to the dev with the findings and an es
   const { run, autonomy } = newRun([{ id: "a" }]);
   dispatch(run, "a", "fast");
   engine.recordReport(run, "a", okReport, autonomy, T0);
-  engine.recordChecks(run, "a", passed, autonomy, T0, defaultWorkflow());
+  engine.recordChecks(run, "a", passed, autonomy, T0, legacyWorkflow());
   const result = engine.recordReview(run, "a", { gate: "qa", verdict: "rejected", reviewer: VALIDATOR, findings: ["crash on empty input"] }, autonomy, T0);
   assert.equal(result.next, "redispatch");
   assert.equal(result.decision.profile, "standard");
@@ -133,12 +133,12 @@ test("failed checks become a fix attempt until the budget runs out, then the run
   const { run, autonomy } = newRun([{ id: "a" }], { maxAttemptsPerTask: 2, maxFixCycles: 5 });
   dispatch(run, "a", "standard");
   engine.recordReport(run, "a", okReport, autonomy, T0);
-  const first = engine.recordChecks(run, "a", failedChecks, autonomy, T0, defaultWorkflow());
+  const first = engine.recordChecks(run, "a", failedChecks, autonomy, T0, legacyWorkflow());
   assert.equal(first.next, "redispatch");
   assert.equal(first.decision.profile, "advanced");
   dispatch(run, "a", "advanced");
   engine.recordReport(run, "a", okReport, autonomy, T0);
-  const second = engine.recordChecks(run, "a", failedChecks, autonomy, T0, defaultWorkflow());
+  const second = engine.recordChecks(run, "a", failedChecks, autonomy, T0, legacyWorkflow());
   assert.equal(second.next, "coordinator-takeover");
   assert.equal(run.tasks.a.state, "failed");
   assert.equal(run.state, "blocked");
@@ -198,7 +198,7 @@ test("skipped task checks fail the attempt only when requireTaskChecks is on", (
   const { run } = newRun([{ id: "a" }]);
   dispatch(run, "a");
   engine.recordReport(run, "a", okReport, strict, T0);
-  assert.equal(engine.recordChecks(run, "a", { passed: true, skipped: true, results: [] }, strict, T0, defaultWorkflow()).next, "redispatch");
+  assert.equal(engine.recordChecks(run, "a", { passed: true, skipped: true, results: [] }, strict, T0, legacyWorkflow()).next, "redispatch");
 });
 
 test("a failed dependency blocks its dependents", () => {

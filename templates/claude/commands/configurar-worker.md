@@ -2,8 +2,10 @@
 description: Confirma o runtime pela sessão atual (Orca ou T3), escolhe os modelos secundários por perfil (fast, standard, advanced, validator), verifica que respondem, prepara o projeto do Linear e grava em .agent-kit/config.json. Rodado pelo coordenador na primeira sessão.
 ---
 
+> **Coordenador:** se ainda não leu `.agent-kit/coordinator.md` nesta sessão, leia agora (e o guia de runtime da primeira linha dele). Se você recebeu um brief, você é worker: não rode este comando.
+
 > **Executado por:** coordenador (Claude Opus), na worktree atual.
-> **Quando:** na primeira sessão (o `CLAUDE.md` traz o aviso `WORKER-SETUP`), ao mudar de runtime
+> **Quando:** na primeira sessão (o `.agent-kit/coordinator.md` traz o aviso `WORKER-SETUP`), ao mudar de runtime
 > (abriu o projeto no T3 depois de usar no Orca, ou o contrário), ou para trocar modelos ou tracker.
 
 ---
@@ -23,7 +25,7 @@ para um perfil, e cada perfil aponta para um provider/agente e um modelo.
 2. Rode `agent-kit runtime detect` — acrescente `--t3-tools` se a ferramenta existe. A saída traz
    `runtime`, `evidence` e `configured` (o que está em `.agent-kit/config.json`).
 3. Se `matches` for `false`, rode `agent-kit runtime set <runtime>`: atualiza `config.json`, o import
-   do guia em `CLAUDE.md` e a rota do Linear (`tracker.linear.via`). Avise o usuário da troca e da
+   do guia no `.agent-kit/coordinator.md` e a rota do Linear (`tracker.linear.via`). Avise o usuário da troca e da
    evidência, e siga com a seção do runtime detectado. Não pergunte: a sessão decide.
 
 ## 1. Listar e perguntar
@@ -52,19 +54,42 @@ para um perfil, e cada perfil aponta para um provider/agente e um modelo.
 | `codex` | documentação do provedor |
 | `claude` | `claude --help` |
 
+### Níveis de capacidade e sugestão de modelos
+
+Os perfis não nomeiam modelos: cada um tem um **nível** (`tier`). Rode `agent-kit roles` para ver
+papel → perfil → nível. Sua tarefa é **sugerir**, a partir da listagem real desta máquina (e só
+dela), o modelo e o esforço de cada perfil — o usuário confirma. Nunca proponha um modelo que a
+listagem não mostrou.
+
+| Nível | Perfis (padrão) | Papéis | O que pede | Exemplos de escolha (se existirem na listagem) |
+|---|---|---|---|---|
+| `frontier` | `coordinator`, `advanced` | maestro, arquiteto, debug difícil, topo da escada de retry | julgamento, trade-offs, causa raiz | Claude Opus com esforço medium; Gemini da linha mais forte com raciocínio high |
+| `strong` | `validator` | auditor (gates e auditoria final) | achar o bug que passou pelos testes | Claude Sonnet ou Opus; Gemini forte com raciocínio high — **de família ou modelo diferente dos construtores** |
+| `standard` | `standard` | construtor | implementar com plano detalhado | Claude Sonnet; Gemini intermediário com raciocínio medium/high |
+| `fast` | `fast` | explorador, verificador, docs, mecânico | ler, rodar comando, colar saída | Claude Haiku; Gemini rápido/leve (ex.: linha Hydrogen/Flash) com raciocínio low |
+
+Critérios para sugerir:
+
+1. **Disponibilidade:** só modelos que a listagem mostrou e que passaram no teste (seção 2).
+2. **Necessidade do projeto:** projeto com segurança, dinheiro ou dados sensíveis → suba o
+   `validator` para `frontier`. Projeto pequeno → `standard` pode ir para um modelo `fast`.
+3. **Cota:** distribua entre provedores. Se a cota do coordenador (Claude) é a mais apertada, ponha
+   construtores e explorador em outro provedor e deixe Claude para maestro e auditor.
+4. **Independência:** o `validator` precisa ser um modelo diferente do `standard` e do `advanced`
+   (de preferência outra família), senão a revisão não é independente.
+
 ### Perguntas (ambos os runtimes)
 
-Faça as perguntas de uma vez, com opções (use a ferramenta de perguntas se houver):
+Faça as perguntas de uma vez, com opções e a sua sugestão marcada (use a ferramenta de perguntas se houver):
 
-1. **Modelo por perfil**, com sua recomendação a partir da listagem:
-   - `fast` — docs, boilerplate, mudanças mecânicas (o mais barato e rápido);
-   - `standard` — implementação do dia a dia;
-   - `advanced` — debugging difícil e tarefas complexas (o mais capaz);
-   - `validator` — gates de QA, sistema, UI/UX, segurança e product owner. Precisa ser diferente
-     do modelo que implementa, para a validação ser independente.
-2. **Opções** de cada modelo (esforço / nível de raciocínio). No Orca, o esforço vira `--effort`.
+1. **Modelo e esforço por perfil** (`fast`, `standard`, `advanced`, `validator`), com a sugestão da
+   tabela acima já preenchida a partir da listagem.
+2. **Subagentes Claude** (`.claude/agents/`): quando a sessão do coordenador é Claude, os papéis
+   explorador, arquiteto, construtor, auditor e verificador também rodam como subagentes. Pergunte
+   se o usuário quer fixar o modelo deles (`opus`, `sonnet`, `haiku` ou `inherit`) conforme o nível
+   do papel — isso vai no campo `model:` do frontmatter de cada arquivo.
 3. **Papéis no coordenador**: confirme que `pm`, `architect` e `release` ficam em `coordinator` e
-   se algum gate deve rodar no coordenador (ex.: `qa` quando só o coordenador tem browser).
+   se algum gate deve rodar no coordenador (ex.: quando só o coordenador tem browser).
 4. **Limite de uso**: se o plano do provider tiver cota (por hora, dia ou semana), qual é — ajuste
    `maxWorkers` em `.agent-kit/autonomy.json` de acordo.
 5. **Só no Orca — workspace dos workers**: `current` (padrão: todos na worktree atual; o scheduler
@@ -112,12 +137,15 @@ isolado das tarefas de outros projetos. Nada é criado fora dele.
      (ex.: `{ "thought_level": "high" }`);
    - Orca: `provider` = id do agente no Orca (ex.: `antigravity`), `model` = id verificado,
      `options.effort` = nível escolhido.
-   Ajuste `roles` se o usuário pediu. Com Linear: `tracker.kind`, `tracker.linear.*` (seção 3).
-2. `agent-kit validate` — precisa passar sem erros.
-3. No `CLAUDE.md`, apague o bloco entre `<!--WORKER-SETUP-->` e `<!--/WORKER-SETUP-->`, marcadores
+   Mantenha o `tier` de cada perfil (mude só se o usuário pedir). Ajuste `roles` se o usuário
+   pediu. Com Linear: `tracker.kind`, `tracker.linear.*` (seção 3).
+2. Subagentes Claude: se o usuário escolheu, grave `model: <opus|sonnet|haiku|inherit>` no
+   frontmatter de cada `.claude/agents/<papel>.md` (o maestro fica sem `model:` e sem `tools:`).
+3. `agent-kit validate` — precisa passar sem erros.
+4. No `.agent-kit/coordinator.md`, apague o bloco entre `<!--WORKER-SETUP-->` e `<!--/WORKER-SETUP-->`, marcadores
    incluídos.
-4. Mostre ao usuário o runtime (com a evidência), o diff de `.agent-kit/config.json` e a data da
-   escolha.
+5. Mostre ao usuário o runtime (com a evidência), a tabela papel → perfil → nível → modelo
+   (`agent-kit roles`), o diff de `.agent-kit/config.json` e a data da escolha.
 
 ## Notas por agente (Orca)
 

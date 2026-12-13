@@ -1,21 +1,25 @@
 ---
-description: Gate de validação (qa, system, uiux, security, acceptance) sobre o trabalho de um worker; aprova ou devolve com achados. Rodado pelo coordenador ou por um validador.
+description: Gate de validação (audit, uiux, security — ou os gates legados qa, system, acceptance) sobre o trabalho de um worker; aprova ou devolve com achados. Rodado pelo coordenador ou por um validador.
 ---
 
-> **Executado por:** o perfil do gate em `.agent-kit/config.json` (`roles.qa`, `roles.system`,
-> `roles.uiux`, `roles.security`, `roles.product-owner`). Quando o perfil é `coordinator`, o
+> **Executado por:** o perfil do gate em `.agent-kit/config.json` (`roles.auditor`, `roles.uiux`,
+> `roles.security`; projetos 0.4: `roles.qa`, `roles.system`, `roles.product-owner`). Quando o perfil é `coordinator`, o
 > coordenador roda o gate; senão, `agent-kit wf gate <run> <task> <gate>` gera o brief do validador.
-> Quem implementou nunca valida o próprio trabalho. Ver `CLAUDE.md` seções 1 e 6.
+> Quem implementou nunca valida o próprio trabalho. Ver `.agent-kit/coordinator.md` seções 1 e 6.
 
 ## Gates
 
+Os gates por tarefa só existem no nível 3 e em tarefas com tag de gatilho (`.agent-kit/workflow.json`
+→ `levels`, `triggers`); nos níveis 2–3 a revisão principal é a auditoria final (`agent-kit wf audit`).
+
 | Gate | Papel | Quando | Foco |
 |---|---|---|---|
-| `qa` | QA | sempre | Testes, casos de borda; fluxos no browser quando houver UI (`/executar-qa`) |
-| `system` | System | sempre | Aderência à TechSpec, arquitetura, contratos e convenções |
+| `audit` | Auditor | sempre (padrão 0.5) | Dois eixos: conformidade com o plano (cada critério, com `arquivo:linha`) e qualidade (cenário de falha concreto) |
+| `qa` | QA | sempre (0.4) | Testes, casos de borda; fluxos no browser quando houver UI (`/executar-qa`) |
+| `system` | System | sempre (0.4) | Aderência à TechSpec, arquitetura, contratos e convenções |
 | `uiux` | UI/UX | tag `ui` | Estados, responsividade, acessibilidade WCAG 2.2, consistência visual |
 | `security` | Segurança | tag `security` | Autenticação, autorização, validação de entrada, segredos, PII, LGPD |
-| `acceptance` | Product owner | sempre, depois dos outros | Cada critério de aceite, um por um, com evidência |
+| `acceptance` | Product owner | sempre, depois dos outros (0.4) | Cada critério de aceite, um por um, com evidência |
 
 Rode as etapas abaixo com o foco do gate em questão. O resultado de cada gate é registrado
 separadamente: `agent-kit wf review <run> <task> --gate <gate> --reviewer <id> --file <resposta>`
@@ -119,7 +123,7 @@ Para cada task marcada como completa:
 ### 6. Execução dos Testes (Obrigatório)
 
 Execute a suíte **você mesmo**, na worktree do worker. Nunca aceite o resultado relatado sem
-reproduzi-lo. Os comandos exatos vêm do `CLAUDE.md`; enquanto a stack não existir, não há suíte
+reproduzi-lo. Os comandos exatos vêm do `AGENTS.md`; enquanto a stack não existir, não há suíte
 para rodar e isso deve constar no relatório como "não executável ainda".
 
 Verificar:

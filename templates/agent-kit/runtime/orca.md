@@ -1,6 +1,6 @@
 # Runtime: Orca
 
-How the coordinator runs workers on **Orca**. Imported by `CLAUDE.md`. The workflow rules (what to
+How the coordinator runs workers on **Orca**. Referenced by `.agent-kit/coordinator.md` (first line). The workflow rules (what to
 dispatch, when to verify, when to escalate) come from `agent-kit wf`; this file only says how each
 step maps onto `orca orchestration`. The coordinator itself runs in an Orca terminal.
 
@@ -59,7 +59,7 @@ When a `worker_done` wakes you:
 3. Follow the `next` field of the output (`verify`, `redispatch`, `resolve-blocker`, …).
 
 A `question`: answer with `reply` when the answer follows from the plan or the user's instructions;
-otherwise follow the escalation rules in `CLAUDE.md`. An `escalation` with `stopReason`: the worker
+otherwise follow the escalation rules in `.agent-kit/coordinator.md`. An `escalation` with `stopReason`: the worker
 stopped without `worker_done` — see "Overdue and lost workers".
 
 Finished workers close on their own. Lost track of mail? `orca orchestration inbox --terminal
@@ -127,6 +127,14 @@ the user creates it once in Linear. Tracker failures never stop a run: events st
 The `review` profile defaults to `provider: "coordinator"`: you review, and you record
 `--reviewer coordinator`. Gates on another profile are dispatched with `agent-kit wf gate`, which
 prints a `worker-start` for that profile. The reviewer must differ from the implementer.
+
+## Final audit (levels 2–3)
+
+`agent-kit wf audit <run>` writes the run's diff to a file, builds the auditor's brief and prints
+the call in the same shape as a gate. Run it, bind the id with
+`agent-kit wf started <run> --final --ref <id>`, and when the answer arrives record it with
+`agent-kit wf review <run> --final --reviewer <executor> --file <answer>`. The auditor reads the diff
+file itself; never paste the diff into the conversation.
 
 ## Limits
 

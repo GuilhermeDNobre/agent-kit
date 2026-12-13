@@ -5,7 +5,7 @@ description: Valida a implementação com testes E2E e acessibilidade via Playwr
 > **Executado por:** quem tiver browser automatizado (Playwright MCP) — normalmente o coordenador.
 > Só delegue a um validador cujo runtime comprovadamente tenha o Playwright MCP.
 > Dentro de um workflow, é a parte de browser do gate `qa` de tarefas com tag `ui` e da verificação
-> de integração; o veredito termina com o bloco `agent-kit-review`. Ver `CLAUDE.md` seções 1 e 6.
+> de integração; o veredito termina com o bloco `agent-kit-review`. Ver `.agent-kit/coordinator.md` seções 1 e 6.
 
 ---
 

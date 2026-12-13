@@ -2,6 +2,8 @@
 description: Retoma um run interrompido reconciliando cada tentativa em andamento com o runtime antes de redespachar. Rodado pelo coordenador.
 ---
 
+> **Coordenador:** se ainda não leu `.agent-kit/coordinator.md` nesta sessão, leia agora (e o guia de runtime da primeira linha dele). Se você recebeu um brief, você é worker: não rode este comando.
+
 > **Executado por:** coordenador.
 > **Quando:** depois de uma sessão encerrada, reinício da máquina, queda do runtime, ou ao trocar de
 > runtime (ex.: começou no Orca, continua no T3).

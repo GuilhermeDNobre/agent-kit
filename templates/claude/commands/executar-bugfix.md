@@ -108,7 +108,7 @@ Claude no `/executar-qa`. Não afirme que validou visualmente algo que você nã
 
 - Executar a suíte de testes do projeto e verificar que todos passam
 - Executar a verificação de tipos, se a stack tiver uma
-- Os comandos exatos vêm do `CLAUDE.md`. Enquanto a stack não existir, não há suíte para rodar:
+- Os comandos exatos vêm do `AGENTS.md`. Enquanto a stack não existir, não há suíte para rodar:
   registre "não executável ainda" e diga isso no reporte
 
 <critical>A tarefa NÃO está completa se algum teste falhar</critical>
