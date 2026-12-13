@@ -26,7 +26,8 @@ description: Retoma um run interrompido reconciliando cada tentativa em andament
 3. Com tracker `linear` (`via: "api"`) e sem `.agent-kit/runs/<run>/` nesta máquina, recrie o run a
    partir do Linear: `agent-kit wf new <run> --from-linear <ISSUE-ID>` (tarefas concluídas no Linear
    entram como concluídas). Com `via: "t3"` ou `via: "orca"` a importação não está disponível:
-   retome a partir do run file (commite `.agent-kit/runs/` se precisar trocar de máquina).
+   retome a partir do run file. `.agent-kit/runs/` fica fora do git (o `.gitignore` de dentro dela);
+   para trocar de máquina, copie a pasta do run ou force: `git add -f .agent-kit/runs/<run>`.
 4. `agent-kit wf sync <run>` se houver eventos pendentes para o tracker (com `via: "t3"`, execute as
    chamadas impressas e confirme com `--ack`).
 5. Continue pelo passo 5 de `/executar-workflow`.

@@ -68,6 +68,11 @@ listagem não mostrou.
 | `standard` | `standard` | construtor | implementar com plano detalhado | Claude Sonnet; Gemini intermediário com raciocínio medium/high |
 | `fast` | `fast` | explorador, verificador, docs, mecânico | ler, rodar comando, colar saída | Claude Haiku; Gemini rápido/leve (ex.: linha Hydrogen/Flash) com raciocínio low |
 
+Para orientar a ordem dentro de uma família (do mais forte e caro ao mais leve; confira sempre a
+listagem, que muda): **Claude** Opus > Sonnet > Haiku; **Gemini 4** Carbon > Neon > Hydrogen.
+O usuário pode excluir um modelo (ex.: "nunca Carbon"): nesse caso o próximo da família assume o
+nível, e a exclusão fica registrada na escolha mostrada no passo 4.
+
 Critérios para sugerir:
 
 1. **Disponibilidade:** só modelos que a listagem mostrou e que passaram no teste (seção 2).
@@ -77,6 +82,14 @@ Critérios para sugerir:
    construtores e explorador em outro provedor e deixe Claude para maestro e auditor.
 4. **Independência:** o `validator` precisa ser um modelo diferente do `standard` e do `advanced`
    (de preferência outra família), senão a revisão não é independente.
+
+### Checks por tarefa e checks finais
+
+Confira `checks` em `.agent-kit/config.json`. `perTask: true` só para checks que rodam **sem
+serviços externos** (lint, tipos, testes unitários do pacote): a verificação de cada tarefa não pode
+depender de banco, fila ou navegador headless. Testes de integração ficam sem `perTask` e rodam só
+no `wf verify --final`; anote o que eles exigem em `.dev/mapa.md` → Dependências de ambiente. Use os
+comandos pelo nome (`pnpm test`), nunca por caminho absoluto: o config vai para o git.
 
 ### Perguntas (ambos os runtimes)
 

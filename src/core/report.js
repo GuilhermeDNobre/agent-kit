@@ -70,7 +70,10 @@ export function reviewExample() {
     JSON.stringify(
       {
         verdict: "rejected",
-        findings: [{ severity: "high", title: "Short title", detail: "What is wrong, where, and why it matters", file: "path/a:42" }],
+        findings: [
+          { severity: "high", title: "Short title", detail: "What is wrong, where, and why it matters", file: "path/a:42" },
+          { severity: "medium", title: "Short title", detail: "…", file: "path/b:7", accepted: "only on an approval: why this can wait" },
+        ],
         criteria: [{ criterion: "Acceptance criterion text", met: false, evidence: "What you ran or read" }],
         summary: "One or two sentences",
       },
@@ -81,7 +84,12 @@ export function reviewExample() {
   ].join("\n");
 }
 
-export function parseReview(text) {
+// review.medium (workflow.json): "justify" (default) — an approval may keep a medium finding only
+// when the reviewer says in `accepted` why it can wait; otherwise the approval counts as a
+// rejection. "allow" — the 0.5.0 behaviour (medium findings ride on an approval freely).
+export const MEDIUM_POLICIES = ["justify", "allow"];
+
+export function parseReview(text, { medium = "justify" } = {}) {
   const blocks = [...String(text || "").matchAll(REVIEW_BLOCK)];
   if (blocks.length === 0) return { valid: false, errors: [`no \`\`\`${REVIEW_FENCE} block found`], review: null };
   let data;
@@ -93,12 +101,20 @@ export function parseReview(text) {
   const errors = [];
   if (!["approved", "rejected"].includes(data?.verdict)) errors.push('verdict must be "approved" or "rejected"');
   if (data?.findings !== undefined && !Array.isArray(data.findings)) errors.push("findings must be an array");
+  const accepted = (finding) => typeof finding?.accepted === "string" && finding.accepted.trim() !== "";
   const findings = (data?.findings || []).map((finding) =>
-    typeof finding === "string" ? finding : `${SEVERITIES.includes(finding.severity) ? finding.severity.toUpperCase() : "NOTE"}: ${finding.title || ""}${finding.file ? ` (${finding.file})` : ""}${finding.detail ? ` — ${finding.detail}` : ""}`
+    typeof finding === "string" ? finding : `${SEVERITIES.includes(finding.severity) ? finding.severity.toUpperCase() : "NOTE"}: ${finding.title || ""}${finding.file ? ` (${finding.file})` : ""}${finding.detail ? ` — ${finding.detail}` : ""}${accepted(finding) ? ` [aceito: ${finding.accepted.trim()}]` : ""}`
   );
   const blocking = (data?.findings || []).filter((finding) => ["blocker", "high"].includes(finding?.severity));
   if (data?.verdict === "approved" && blocking.length) errors.push("an approved review cannot carry blocker or high findings");
   if (data?.verdict === "rejected" && findings.length === 0) errors.push("a rejected review must list findings");
   if (errors.length) return { valid: false, errors, review: null };
-  return { valid: true, errors: [], review: { verdict: data.verdict, findings, criteria: data.criteria || [], summary: data.summary || "" } };
+  let verdict = data.verdict;
+  let downgraded = null;
+  const unjustified = (data.findings || []).filter((finding) => finding?.severity === "medium" && !accepted(finding));
+  if (verdict === "approved" && medium !== "allow" && unjustified.length) {
+    verdict = "rejected";
+    downgraded = `approved with ${unjustified.length} medium finding(s) without an "accepted" justification: recorded as rejected (workflow review.medium = "justify")`;
+  }
+  return { valid: true, errors: [], review: { verdict, findings, criteria: data.criteria || [], summary: data.summary || "", ...(downgraded ? { downgraded } : {}) } };
 }

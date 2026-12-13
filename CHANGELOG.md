@@ -41,6 +41,28 @@ and agents that talk through files.
   working in projects whose `workflow.json` has it.
 - Templates ship `.gitignore` files as `gitignore` (npm drops `.gitignore` from packages).
 
+### From the first pilot (cv-adapter)
+
+- **Environment errors are not check failures.** A check that cannot start (exit 127 / 9009,
+  "command not found") makes `wf verify` exit **4** with `next: "fix-environment"` and the missing
+  tool; nothing is recorded and no fix attempt is spent. Fix the machine and verify again.
+- **Briefs by file on T3.** Briefs over `runtimes.t3.inlineBriefMax` (12 000 characters) reach
+  `delegate_task` as a short pointer (absolute path + sha256); the call prints `briefFile`.
+  `runtimes.t3.briefDelivery`: `auto` (default), `file`, `inline`. Task documents are inlined up to
+  12 000 characters each and 24 000 in total; larger ones are listed for the agent to read.
+- **Medium findings block approvals.** An approval may keep a `medium` finding only with an
+  `accepted` justification; otherwise it is recorded as a rejection (`workflow.json` →
+  `review.medium`: `justify`, default, or `allow` for the previous behaviour).
+- **`.agent-kit/runs/` is ignored by git** (a `.gitignore` inside it); force-add a run to move it
+  between machines.
+- `.dev/mapa.md` gains *Dependências de ambiente*; the coordinator checks it before the first
+  dispatch and the explorer fills it. `/configurar-worker` keeps `perTask` checks free of external
+  services and forbids absolute paths in `checks`.
+- `public-contract` means consumed from outside the repository; an endpoint only the project's own
+  front end calls is internal.
+- `/configurar-worker` orders models within a family (Claude Opus > Sonnet > Haiku; Gemini 4
+  Carbon > Neon > Hydrogen) and honours a model the user excludes.
+
 
 ## 0.4.0 — unreleased
 

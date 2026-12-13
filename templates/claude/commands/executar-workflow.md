@@ -77,7 +77,7 @@ agent-kit wf next <run>
 | Campo | Ação |
 |---|---|
 | `dispatch` | Para cada id: `agent-kit wf dispatch <run> <task>`, execute a `call` como o guia do runtime manda, depois `agent-kit wf started <run> <task> --ref <id>` |
-| `awaitingChecks` | `agent-kit wf verify <run> <task>` (tarefa sem gate no nível vai direto para `completed`) |
+| `awaitingChecks` | `agent-kit wf verify <run> <task>` (tarefa sem gate no nível vai direto para `completed`). Saída 4 (`next: "fix-environment"`): um check nem começou — corrija a máquina, anote em `.dev/mapa.md` → Dependências de ambiente e rode de novo; nada foi registrado |
 | `awaitingReview[].ready` | Para cada gate: `agent-kit wf gate <run> <task> <gate>` e execute a `call` (ou rode o gate você mesmo se o perfil for `coordinator`), depois `agent-kit wf started <run> <task> --gate <gate> --ref <id>` |
 | `overdue` / `unconfirmed` | Seção "Overdue" / "Resume" do guia do runtime |
 | `blocked` | Resolva o bloqueio e `agent-kit wf unblock <run> <task> --resolution "..."` |

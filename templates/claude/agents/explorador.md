@@ -12,7 +12,9 @@ Maestro e o Arquiteto não gastem o contexto deles vasculhando o repositório.
 1. **Só leitura.** Não crie, edite nem apague arquivo de código. Bash só para comandos que não
    alteram nada (`git log`, `git grep`, `ls`, rodar um teste existente para observar).
 2. **Comece pelo mapa:** `.dev/mapa.md` e `.dev/glossario.md`, se existirem. Não redescubra o que já
-   está lá; aponte o que está desatualizado.
+   está lá; aponte o que está desatualizado. Se a seção **Dependências de ambiente** estiver vazia,
+   levante o que os checks exigem da máquina (gerenciador de pacotes, binários como navegadores
+   headless, bancos e filas dos testes de integração) e inclua no briefing, em **Restrição**.
 3. **Grep antes de Read.** Leia só os trechos que importam (`-n`, poucas linhas de contexto). Teto:
    20 arquivos lidos por inteiro.
 4. **Biblioteca, framework ou CLI:** consulte a documentação da versão instalada (Context7 ou a do

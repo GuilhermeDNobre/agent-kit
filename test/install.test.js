@@ -214,3 +214,14 @@ test("no template hard-codes a model id, and worker tools appear only in runtime
     if (!runtimeSpecific(file.target)) assert.doesNotMatch(text, toolNames, file.target);
   }
 });
+
+test("run state stays out of git and the map lists environment dependencies", async () => {
+  const dir = await freshDir("agent-kit-install-");
+  await installInto(dir, "existing");
+  assert.equal(await readFile(join(dir, ".agent-kit", "runs", ".gitignore"), "utf8"), "*\n!.gitignore\n");
+  const map = await readFile(join(dir, ".dev", "mapa.md"), "utf8");
+  assert.match(map, /## Dependências de ambiente/);
+  const coordinator = await readFile(join(dir, ".agent-kit", "coordinator.md"), "utf8");
+  assert.match(coordinator, /consumed \*\*from outside this repository\*\*/);
+  assert.match(coordinator, /fix-environment/);
+});

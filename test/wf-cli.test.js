@@ -297,3 +297,54 @@ test("the final audit diff includes the full content of files the workers create
   assert.match(diff, /marcador = 42/);
   assert.doesNotMatch(diff, /\.agent-kit\/runs\//);
 });
+
+test("a check that cannot start is an environment error: exit 4, nothing recorded, no attempt spent", async () => {
+  const root = await project({ checks: [{ name: "test", command: "agent-kit-no-such-tool-xyz --run", required: true, perTask: true }] });
+  const plan = JSON.parse(await readFile(join(root, "tasks", "prd-x", "plan.json"), "utf8"));
+  plan.tasks[0].validation = [];
+  await writeFile(join(root, "tasks", "prd-x", "plan.json"), JSON.stringify(plan));
+  await wf(root, "new", "r1", "--plan", "tasks/prd-x/plan.json");
+  await wf(root, "dispatch", "r1", "1.0");
+  await report(root, "r1", "1.0");
+  const verified = await wf(root, "verify", "r1", "1.0");
+  assert.equal(verified.code, 4);
+  assert.equal(verified.json.environment, true);
+  assert.equal(verified.json.next, "fix-environment");
+  assert.match(verified.json.hint, /Dependências de ambiente/);
+  if (process.platform !== "win32") assert.deepEqual(verified.json.missing, ["agent-kit-no-such-tool-xyz"]);
+  const status = await wf(root, "status", "r1");
+  const task = status.json.tasks?.find?.((entry) => entry.id === "1.0") || status.json.tasks?.["1.0"];
+  assert.equal(task.state, "testing");
+  const final = await wf(root, "verify", "r1", "--final");
+  assert.equal(final.code, 4);
+  assert.equal(final.json.final, true);
+});
+
+test("an approval that carries an unjustified medium finding is recorded as a rejection", async () => {
+  const root = await project();
+  await wf(root, "new", "r1", "--plan", "tasks/prd-x/plan.json");
+  await wf(root, "dispatch", "r1", "1.0");
+  await report(root, "r1", "1.0");
+  await wf(root, "verify", "r1", "1.0");
+  const next = await wf(root, "next", "r1");
+  const gate = next.json.awaitingReview[0].ready[0];
+  await wf(root, "gate", "r1", "1.0", gate);
+  const file = join(root, "review.md");
+  await writeFile(file, "```agent-kit-review\n" + JSON.stringify({ verdict: "approved", findings: [{ severity: "medium", title: "Safari", detail: "copy after await" }] }) + "\n```\n");
+  const reviewed = await wf(root, "review", "r1", "1.0", "--gate", gate, "--reviewer", "claudeAgent:model-validator", "--file", file);
+  assert.equal(reviewed.json.verdict, "rejected");
+  assert.match(reviewed.json.downgraded, /medium/);
+});
+
+test("a long brief goes to T3 by file: the call carries a pointer with the absolute path and hash", async () => {
+  const root = await project();
+  await writeFile(join(root, "tasks", "prd-x", "itemized-tasks", "1_task.md"), "# Tarefa 1.0\n" + "detalhe ".repeat(1400));
+  await wf(root, "new", "r1", "--plan", "tasks/prd-x/plan.json");
+  const dispatched = await wf(root, "dispatch", "r1", "1.0");
+  const brief = await readFile(join(root, dispatched.json.briefPath), "utf8");
+  assert.ok(brief.length > 12000);
+  assert.equal(dispatched.json.call.briefFile, join(root, dispatched.json.briefPath));
+  assert.match(dispatched.json.call.args.task, /Leia o arquivo inteiro/);
+  assert.ok(dispatched.json.call.args.task.includes(join(root, dispatched.json.briefPath)));
+  assert.ok(dispatched.json.call.args.task.length < 1000);
+});

@@ -6,8 +6,10 @@ import { reportExample, reviewExample } from "./report.js";
 import { protectedCategories } from "./policy.js";
 import { ACTIVE_TASK_STATES } from "./states.js";
 
-const PER_FILE_LIMIT = 24000;
-const TOTAL_LIMIT = 60000;
+// Task documents are inlined up to these limits; larger ones are listed for the agent to read from
+// disk (it has the checkout). Kept small so a brief stays a brief, not a copy of the repository.
+const PER_FILE_LIMIT = 12000;
+const TOTAL_LIMIT = 24000;
 
 export async function readContextFiles(root, paths) {
   const files = [];
@@ -152,7 +154,7 @@ function contextSection(files) {
   if (!files.length) return null;
   const lines = files.map((file) => {
     if (file.missing) return `### \`${file.path}\`\n\n(não encontrado no checkout — avise em \`notes\`)`;
-    if (file.tooLarge) return `### \`${file.path}\`\n\n(arquivo grande, ${file.size} caracteres — leia do disco)`;
+    if (file.tooLarge) return `### \`${file.path}\`\n\n(${file.size} caracteres — não incluído no brief: **leia o arquivo inteiro do disco antes de começar**)`;
     const fence = file.text.includes("```") ? "````" : "```";
     return `### \`${file.path}\`\n\n${fence}\n${file.text.trimEnd()}\n${fence}`;
   });
@@ -224,7 +226,7 @@ export function buildFinalAuditBrief({ run, config, diffPath, completionNote, ro
       "",
       reviewExample(),
       "",
-      bullet("`approved` só sem achados `blocker` ou `high`."),
+      bullet("`approved` só sem achados `blocker` ou `high`. Um achado `medium` só acompanha uma aprovação com o campo `accepted` dizendo por que pode esperar; sem isso, a aprovação conta como reprovação."),
       bullet("`rejected` precisa de achados concretos: arquivo, linha, o que está errado, cenário de falha e correção sugerida em uma frase."),
       bullet("Não declare nada que você não verificou."),
       completionNote ? bullet(completionNote.replace("agent-kit-report", "agent-kit-review")) : null,
@@ -257,7 +259,7 @@ export function buildGateBrief({ run, task, attempt, gate, gateConfig, config, c
       "",
       reviewExample(),
       "",
-      bullet("`approved` só sem achados `blocker` ou `high`. Achados `medium`/`low` podem acompanhar uma aprovação."),
+      bullet("`approved` só sem achados `blocker` ou `high`. `low` pode acompanhar uma aprovação; `medium` só com o campo `accepted` dizendo por que pode esperar — sem isso, a aprovação conta como reprovação."),
       bullet("`rejected` precisa de achados concretos: arquivo, linha, o que está errado e por quê."),
       bullet("Não declare nada que você não verificou."),
       completionNote ? bullet(completionNote.replace("agent-kit-report", "agent-kit-review")) : null,

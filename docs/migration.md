@@ -13,8 +13,12 @@
    `validator: strong`, `standard: standard`, `fast: fast`, `coordinator: frontier`) and map the new
    roles: `"explorer": "fast"`, `"auditor": "validator"`, `"verifier": "fast"`. Then
    `agent-kit roles` and `agent-kit validate`.
+5. **Reviews.** An approval with a `medium` finding now needs an `accepted` justification, or it
+   is recorded as a rejection. For the 0.4 behaviour, add `"review": { "medium": "allow" }` to
+   `workflow.json`.
+6. Add `.agent-kit/runs/.gitignore` (`*` and `!.gitignore`) if `init` did not create it.
 
-Runs created with 0.4 have no level and keep the 0.4 behaviour.
+Runs created with 0.4 have no level and keep the 0.4 behaviour, except for the review rule above.
 
 # Migrating from 0.3 to 0.4
 

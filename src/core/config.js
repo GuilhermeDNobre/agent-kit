@@ -96,7 +96,7 @@ export function defaultConfig({ runtime = "t3", checks = [] } = {}) {
       verifier: "fast",
     },
     runtimes: {
-      t3: { isolation: "shared" },
+      t3: { isolation: "shared", briefDelivery: "auto" },
       orca: { worktree: "current", keepOpen: false },
     },
   };
@@ -197,6 +197,7 @@ export function defaultWorkflow() {
       { id: "uiux", role: "uiux", when: "tag:ui", focus: "UI states, responsiveness, accessibility (WCAG 2.2), consistency with the design system" },
       { id: "security", role: "security", when: "tag:security", focus: "Authentication, authorization, input validation, secrets, PII and LGPD" },
     ],
+    review: { medium: "justify" },
     finalAudit: { role: "auditor", focus: "The whole diff of the run, in two axes: conformity with the plan and the objective, and code quality across tasks (interfaces, duplication, missing tests)" },
   };
 }
@@ -255,6 +256,7 @@ export function validateWorkflow(workflow, config) {
     if (level?.fixRounds !== undefined && (!Number.isInteger(level.fixRounds) || level.fixRounds < 0)) errors.push(`levels.${key}.fixRounds must be an integer >= 0`);
   }
   if (workflow?.triggers !== undefined && !Array.isArray(workflow.triggers)) errors.push("triggers must be an array of tags");
+  if (workflow?.review?.medium !== undefined && !["justify", "allow"].includes(workflow.review.medium)) errors.push('review.medium must be "justify" or "allow"');
   if (workflow?.finalAudit?.role && !ROLES.includes(workflow.finalAudit.role)) errors.push(`finalAudit has unknown role "${workflow.finalAudit.role}"`);
   const gates = workflow?.gates;
   if (!Array.isArray(gates) || gates.length === 0) return { errors: ["gates must be a non-empty array"], warnings: [] };
@@ -290,6 +292,8 @@ export function validateConfig(config) {
   for (const [role, profile] of Object.entries(config.roles || {})) {
     if (!config.profiles?.[profile]) errors.push(`roles.${role} points to unknown profile "${profile}"`);
   }
+  const delivery = config.runtimes?.t3?.briefDelivery;
+  if (delivery !== undefined && !["auto", "file", "inline"].includes(delivery)) errors.push('runtimes.t3.briefDelivery must be "auto", "file" or "inline"');
   const worktree = config.runtimes?.orca?.worktree;
   if (worktree && !["current", "new-child"].includes(worktree)) errors.push('runtimes.orca.worktree must be "current" or "new-child"');
   if (config.runtimes?.orca?.launchCommand) {

@@ -49,6 +49,8 @@ agent-kit wf — workflow state for the coordinator (JSON output).
   wf report <run> <task> --file <path> | --text <text>        record the worker's final message
   wf verify <run> <task> [--cwd <dir>]                        run the task's checks independently
   wf verify <run> --final [--cwd <dir>]                       run every project check (nothing may be running)
+                                                              exit 3: a check failed; exit 4: a check could not start
+                                                              (environment: nothing recorded, fix the machine, verify again)
   wf gate <run> <task> <gate>                                 brief + runtime call for a validation gate (qa, system, ...)
   wf review <run> <task> --gate <gate> --reviewer <id> (--file <review.md> | --verdict approved|rejected [--finding <text>]...)
   wf audit <run>                                              final audit (levels 2-3): diff file + brief + runtime call
@@ -136,7 +138,7 @@ const FINAL = {
     if (values.file) {
       const text = await readFile(resolve(root, values.file), "utf8");
       await saveArtifact(root, runId, `reviews/final.${(run.finalAudit?.rounds || 0) + 1}.md`, text);
-      const parsed = parseReview(text);
+      const parsed = parseReview(text, { medium: settings.workflow.review?.medium });
       if (!parsed.valid) throw new Error(`Invalid review: ${parsed.errors.join("; ")}. Ask the auditor to resend its agent-kit-review block, or record the verdict with --verdict.`);
       review = parsed.review;
     } else {
@@ -144,7 +146,7 @@ const FINAL = {
     }
     const findings = (review.findings || []).map((finding) => (typeof finding === "string" ? finding : [finding.severity && `[${finding.severity}]`, finding.file && `${finding.file}${finding.line ? `:${finding.line}` : ""}`, finding.description || finding.summary || JSON.stringify(finding)].filter(Boolean).join(" ")));
     const result = engine.recordFinalAudit(run, { verdict: review.verdict, reviewer: need(values.reviewer, "--reviewer"), findings }, now(), settings.workflow);
-    return persist(context, run, { final: true, verdict: review.verdict, ...result });
+    return persist(context, run, { final: true, verdict: review.verdict, ...(review.downgraded ? { downgraded: review.downgraded } : {}), ...result });
   },
 };
 
@@ -229,7 +231,7 @@ const HANDLERS = {
     if (task.state === "running" && current && !current.runtimeRef) {
       const brief = await readFile(join(root, current.briefPath), "utf8");
       const profile = profileForTask(task, settings.config, current.profile);
-      return { output: { redispatch: true, attempt: current.number, call: adapter.dispatch({ run, task, attempt: current, brief, profile, config: settings.config }) } };
+      return { output: { redispatch: true, attempt: current.number, call: adapter.dispatch({ root, run, task, attempt: current, brief, profile, config: settings.config }) } };
     }
     return persist(context, run, await startTask(context, run, task, values.profile || task.fix?.profile));
   },
@@ -270,6 +272,7 @@ const HANDLERS = {
     const cwd = values.cwd ? resolve(root, values.cwd) : root;
     if (values.final) {
       const checks = await runChecks(settings.config.checks || [], { cwd });
+      if (checks.environmentErrors) return environmentFailure(context, run, { final: true, checks });
       engine.recordFinalChecks(run, checks, now());
       await saveArtifact(root, runId, "checks/final.json", JSON.stringify(checks, null, 2));
       return persist(context, run, { final: true, passed: checks.passed, results: summarize(checks.results) }, checks.passed ? 0 : 3);
@@ -277,6 +280,7 @@ const HANDLERS = {
     const taskId = needTask(context);
     const task = engine.getTask(run, taskId);
     const checks = await runChecks(taskChecks(task, settings.config), { cwd });
+    if (checks.environmentErrors) return environmentFailure(context, run, { task: taskId, checks });
     const attemptNumber = engine.currentAttempt(task)?.number || 0;
     await saveArtifact(root, runId, `checks/${safe(taskId)}.${attemptNumber}.json`, JSON.stringify(checks, null, 2));
     const result = engine.recordChecks(run, taskId, checks, settings.autonomy, now(), settings.workflow);
@@ -300,7 +304,7 @@ const HANDLERS = {
     const briefPath = await saveArtifact(root, runId, `briefs/${safe(taskId)}.${attempt.number}.gate-${safe(gateId)}.md`, brief);
     const pseudoTask = { ...task, id: `${task.id}`, title: `gate ${gateId}: ${task.title}`, role: gateConfig.role };
     const pseudoAttempt = { ...attempt, briefPath, clientRequestId: `agent-kit:${run.id}:${task.id}:${attempt.number}:gate-${gateId}` };
-    const call = adapter.dispatch({ run, task: pseudoTask, attempt: pseudoAttempt, brief, profile, config: settings.config, gate: gateId });
+    const call = adapter.dispatch({ root, run, task: pseudoTask, attempt: pseudoAttempt, brief, profile, config: settings.config, gate: gateId });
     if (call.then) call.then = call.then.replace(`wf started ${run.id} ${task.id} `, `wf started ${run.id} ${task.id} --gate ${gateId} `);
     return persist(context, run, { task: taskId, gate: gateId, profile: profile.name, reviewer: executorId(profile), briefPath, call });
   },
@@ -314,7 +318,7 @@ const HANDLERS = {
       const text = await readFile(resolve(root, values.file), "utf8");
       const attemptNumber = engine.currentAttempt(engine.getTask(run, taskId))?.number || 0;
       await saveArtifact(root, runId, `reviews/${safe(taskId)}.${attemptNumber}.${safe(values.gate || "review")}.md`, text);
-      const parsed = parseReview(text);
+      const parsed = parseReview(text, { medium: settings.workflow.review?.medium });
       if (!parsed.valid) throw new Error(`Invalid review: ${parsed.errors.join("; ")}. Ask the validator to resend its agent-kit-review block, or record the verdict with --verdict.`);
       review = parsed.review;
     } else {
@@ -327,7 +331,7 @@ const HANDLERS = {
       settings.autonomy,
       now()
     );
-    return persist(context, run, { task: taskId, gate: values.gate || null, verdict: review.verdict, state: run.tasks[taskId].state, ...result });
+    return persist(context, run, { task: taskId, gate: values.gate || null, verdict: review.verdict, ...(review.downgraded ? { downgraded: review.downgraded } : {}), state: run.tasks[taskId].state, ...result });
   },
 
   async audit(context) {
@@ -346,7 +350,7 @@ const HANDLERS = {
     const briefPath = await saveArtifact(root, runId, `briefs/final-audit.${round}.md`, brief);
     const pseudoTask = { id: "final-audit", title: `auditoria final: ${run.objective || run.id}`.slice(0, 100), role, files: [] };
     const pseudoAttempt = { number: round, briefPath, clientRequestId: `agent-kit:${run.id}:final-audit:${round}` };
-    const call = adapter.dispatch({ run, task: pseudoTask, attempt: pseudoAttempt, brief, profile, config: settings.config, gate: "final-audit" });
+    const call = adapter.dispatch({ root, run, task: pseudoTask, attempt: pseudoAttempt, brief, profile, config: settings.config, gate: "final-audit" });
     if (call.then) call.then = `agent-kit wf started ${run.id} --final --ref <runtime id>`;
     return persist(context, run, { final: true, round, profile: profile.name, reviewer: executorId(profile), briefPath, diffPath, call });
   },
@@ -481,8 +485,26 @@ async function startTask(context, run, task, profileName) {
     briefHash: hashBrief(brief),
     now: now(),
   });
-  const call = adapter.dispatch({ run, task, attempt, brief, profile, config: settings.config });
+  const call = adapter.dispatch({ root, run, task, attempt, brief, profile, config: settings.config });
   return { task: task.id, attempt: attempt.number, profile: profile.name, briefPath, call };
+}
+
+// Nothing is recorded: the task keeps its state and no fix attempt is spent on a broken machine.
+async function environmentFailure(context, run, { final = false, task = null, checks }) {
+  const missing = [...new Set(checks.environmentErrors.map((error) => error.missing).filter(Boolean))];
+  await saveArtifact(context.root, run.id, `checks/${final ? "final" : safe(task)}.environment.json`, JSON.stringify(checks, null, 2));
+  return {
+    output: {
+      ...(final ? { final: true } : { task }),
+      passed: false,
+      environment: true,
+      next: "fix-environment",
+      missing,
+      environmentErrors: checks.environmentErrors,
+      hint: `A check could not start${missing.length ? ` (not found: ${missing.join(", ")})` : ""}. This is the machine, not the code: install or expose the tool (PATH of the runtime that runs agent-kit, e.g. a systemd service), record it under "Dependências de ambiente" in .dev/mapa.md, then run wf verify again. Nothing was recorded on the run.`,
+    },
+    exitCode: 4,
+  };
 }
 
 function assertSettings({ config, autonomy, workflow }) {

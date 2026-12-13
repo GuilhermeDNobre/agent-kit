@@ -156,3 +156,10 @@ test("generated checks come only from commands that exist", () => {
   assert.equal(config.project.stack, "Node.js");
   assert.deepEqual(validateConfig(config).errors, []);
 });
+
+test("workflow review.medium and runtimes.t3.briefDelivery are validated", () => {
+  const config = defaultConfig();
+  assert.equal(defaultWorkflow().review.medium, "justify");
+  assert.match(validateWorkflow({ ...defaultWorkflow(), review: { medium: "sometimes" } }, config).errors.join(), /review.medium/);
+  assert.match(validateConfig({ ...config, runtimes: { t3: { briefDelivery: "paste" } } }).errors.join(), /briefDelivery/);
+});
