@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **OpenBot porter.** `install --target openbot` writes `.agent-kit/openbot/porteiro/`: `descricao.md`
+  (fits OpenBot's 2 000-character description) and `AGENTS.md` (the rules), one porter per project.
+  The porter opens the maestro's T3 threads over MCP with `runtimeMode: "full-access"`, follows them
+  in 40-second waits, relays questions and plan approvals verbatim and never approves for the user.
+  The project folder comes from the directory (`--workspace` when T3 sees another path) and the
+  maestro's model from the project's `.agent-kit/config.json`, never from the template.
+
 ## 0.5.0 — 2026-12-13
 
 Inspired by the *estrutura-agentes* method: ceremony proportional to the work, specialist roles,

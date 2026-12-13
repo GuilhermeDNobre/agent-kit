@@ -101,7 +101,7 @@ Existing files are never overwritten without `--force` or an explicit confirmati
 ## CLI
 
 ```bash
-npx @guilhermednobre/agent-kit install --target t3|orca|global|openbot [dir]
+npx @guilhermednobre/agent-kit install --target t3|orca|global|openbot [dir] [--workspace <path>]
 npx @guilhermednobre/agent-kit init [dir] [--runtime t3|orca] [--tracker local|linear --linear-team KEY --linear-project NAME]
                                          [--mode greenfield|existing] [--name] [--description]
                                          [--force] [-y] [--dry-run]
@@ -114,6 +114,11 @@ agent-kit runtime detect [--t3-tools]       # which runtime hosts this session
 agent-kit runtime set <t3|orca>            # switch: config, CLAUDE.md import, Linear route
 agent-kit wf help                          # the workflow commands the coordinator uses
 ```
+
+`install --target openbot` writes an OpenBot **porter** for the project in
+`.agent-kit/openbot/porteiro/`: a short description and the full rules. The porter is an OpenBot
+agent that opens the maestro's threads in T3 Code over MCP, follows them and relays questions and
+plan approvals, so a project can be driven from OpenBot (and its chat channels) without opening T3.
 
 `init` detects the mode: **greenfield** (no manifest: the stack is the user's decision) or
 **existing** (manifest found; for Node, commands and checks come from the real `scripts` and

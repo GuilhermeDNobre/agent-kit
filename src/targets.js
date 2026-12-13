@@ -2,7 +2,8 @@
 import { readdir, readFile, writeFile, mkdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join, resolve } from "node:path";
+import { render } from "./render.js";
 
 export const TARGETS = ["t3", "orca", "global", "openbot"];
 
@@ -42,9 +43,55 @@ export async function installGlobal(templatesDir, { home = homedir(), force = fa
   return results;
 }
 
-// OpenBot agents are configured in its app: one paste-ready instruction file per role.
-export async function installOpenBot(templatesDir, targetDir, { force = false, dryRun = false } = {}) {
+// OpenBot's short description field holds at most this many characters; the rules go to the
+// agent's own AGENTS.md (in OpenBot's data folder, never the repository's).
+export const OPENBOT_DESCRIPTION_MAX = 2000;
+
+async function readJsonIfAny(path) {
+  try {
+    return JSON.parse(await readFile(path, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+// The maestro's model comes from the project's own config, never from the template: the coordinator
+// profile when it names a model, else the frontier ("advanced") profile, else ask.
+export function maestroModelLine(config) {
+  const profiles = config?.profiles || {};
+  const usable = (profile) => profile && profile.provider && profile.provider !== "coordinator" && profile.model;
+  const chosen = usable(profiles.coordinator) ? profiles.coordinator : usable(profiles.advanced) ? profiles.advanced : null;
+  if (!chosen) {
+    return "não configurado no projeto. Use `orchestrator_capabilities`, sugira o modelo mais forte disponível (nível `frontier`) e pergunte antes de gravar na sua memória.";
+  }
+  const options = chosen.options && Object.keys(chosen.options).length ? `, opções \`${JSON.stringify(chosen.options)}\`` : "";
+  return `\`${chosen.provider}\` / \`${chosen.model}\`${options} (nível \`${chosen.tier || "frontier"}\`, de \`.agent-kit/config.json\`).`;
+}
+
+// The porter: one OpenBot agent per project that talks to the maestro's T3 threads over MCP.
+export async function installOpenBotPorter(targetDir, { workspace = null, force = false, dryRun = false } = {}) {
+  const sourceDir = new URL("../targets/openbot/", import.meta.url);
+  const config = await readJsonIfAny(join(targetDir, ".agent-kit", "config.json"));
+  const vars = {
+    PROJECT_NAME: config?.project?.name || basename(resolve(targetDir)),
+    WORKSPACE_ROOT: workspace || resolve(targetDir),
+    MAESTRO_MODEL: maestroModelLine(config),
+  };
   const results = [];
+  for (const [source, target] of [["porteiro-descricao.md", "descricao.md"], ["porteiro-AGENTS.md", "AGENTS.md"]]) {
+    const text = render(await readFile(new URL(source, sourceDir), "utf8"), "existing", vars);
+    if (target === "descricao.md" && text.trim().length > OPENBOT_DESCRIPTION_MAX) {
+      throw new Error(`OpenBot description is ${text.trim().length} characters; the limit is ${OPENBOT_DESCRIPTION_MAX}`);
+    }
+    const path = join(targetDir, ".agent-kit", "openbot", "porteiro", target);
+    results.push({ target: path, action: await writeUnlessExists(path, text, { force, dryRun }) });
+  }
+  return results;
+}
+
+// OpenBot agents are configured in its app: the porter, plus one paste-ready file per role.
+export async function installOpenBot(templatesDir, targetDir, { force = false, dryRun = false, workspace = null } = {}) {
+  const results = await installOpenBotPorter(targetDir, { workspace, force, dryRun });
   for (const role of await roleFiles(templatesDir)) {
     const description = frontmatterField(role.text, "description");
     const body = [
@@ -97,8 +144,10 @@ export function nextStepsFor(target) {
       "Per-project copies in .claude/agents/ win over the global ones.",
     ],
     openbot: [
-      "Create one OpenBot agent per file in .agent-kit/openbot/ and paste its content into the agent's instructions.",
-      "Give the agents the T3 Code MCP server so they launch and follow threads instead of editing files directly.",
+      "Connect OpenBot to the T3 Code MCP server with OAuth in full-access mode (an auto-only grant cannot write to full-access threads).",
+      "Create one OpenBot agent per project, the porter: paste .agent-kit/openbot/porteiro/descricao.md into its description and .agent-kit/openbot/porteiro/AGENTS.md into its rules. A light model is enough.",
+      "If the folder T3 sees differs from this one (e.g. the VM path), rerun with --workspace <path> --force.",
+      "Optional: .agent-kit/openbot/<role>.md are paste-ready role agents; with the porter, the maestro in T3 already runs them.",
     ],
   };
   return steps[target] || [];

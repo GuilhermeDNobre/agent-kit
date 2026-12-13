@@ -27,6 +27,7 @@ const OPTIONS = {
   yes: { type: "boolean", short: "y", default: false },
   "dry-run": { type: "boolean", default: false },
   target: { type: "string" },
+  workspace: { type: "string" },
   help: { type: "boolean", short: "h", default: false },
   version: { type: "boolean", short: "v", default: false },
 };
@@ -57,6 +58,7 @@ Init options:
   --force                 Overwrite existing files without asking
   -y, --yes               Non-interactive; skip files that already exist
   --dry-run               Show what would be written, write nothing
+  --workspace <path>      install --target openbot: the project folder as T3 sees it (default: directory)
   -h, --help              Show this help
   -v, --version           Show version
 
@@ -97,7 +99,7 @@ async function main() {
 async function runInstall(targetDir, flags) {
   const target = flags.target;
   if (!TARGETS.includes(target)) throw new Error(`install needs --target ${TARGETS.join("|")}`);
-  const options = { force: flags.force, dryRun: flags["dry-run"] };
+  const options = { force: flags.force, dryRun: flags["dry-run"], workspace: flags.workspace || null };
   let results = [];
   if (target === "global") results = await installGlobal(TEMPLATES_DIR, options);
   else if (target === "openbot") results = await installOpenBot(TEMPLATES_DIR, targetDir, options);

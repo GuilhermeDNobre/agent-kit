@@ -39,3 +39,31 @@ test("orca.yaml gets the detected install command, or a commented placeholder, a
   await installOrcaYaml(other, { installCommand: "TBD" });
   assert.match(await readFile(join(other, "orca.yaml"), "utf8"), /^# scripts:/m);
 });
+
+test("openbot writes the porter: a short description within OpenBot's limit and full rules with the project's folder and model", async () => {
+  const dir = await fresh("agent-kit-porter-");
+  await mkdir(join(dir, ".agent-kit"), { recursive: true });
+  await writeFile(join(dir, ".agent-kit", "config.json"), JSON.stringify({
+    project: { name: "cv-adapter" },
+    profiles: { coordinator: { provider: "coordinator", tier: "frontier" }, advanced: { provider: "antigravity", model: "gemini-4-neon", tier: "frontier", options: { thought_level: "high" } } },
+  }));
+  await installOpenBot(TEMPLATES_DIR, dir, { workspace: "/home/ubuntu/temp/cv-adapter" });
+  const description = await readFile(join(dir, ".agent-kit", "openbot", "porteiro", "descricao.md"), "utf8");
+  const rules = await readFile(join(dir, ".agent-kit", "openbot", "porteiro", "AGENTS.md"), "utf8");
+  assert.ok(description.trim().length <= 2000);
+  assert.match(description, /Porteiro do projeto cv-adapter/);
+  assert.match(rules, /`\/home\/ubuntu\/temp\/cv-adapter`/);
+  assert.match(rules, /`antigravity` \/ `gemini-4-neon`, opções `\{"thought_level":"high"\}`/);
+  assert.match(rules, /runtimeMode: "full-access"/);
+  assert.match(rules, /timeoutMs: 40000/);
+  assert.doesNotMatch(rules, /\{\{[A-Z_]+\}\}/);
+  assert.doesNotMatch(rules + description, /Guilherme/);
+});
+
+test("without a configured model the porter asks instead of guessing", async () => {
+  const dir = await fresh("agent-kit-porter2-");
+  await installOpenBot(TEMPLATES_DIR, dir);
+  const rules = await readFile(join(dir, ".agent-kit", "openbot", "porteiro", "AGENTS.md"), "utf8");
+  assert.match(rules, /não configurado no projeto/);
+  assert.ok(rules.includes(dir));
+});
