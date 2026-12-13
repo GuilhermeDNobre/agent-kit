@@ -8,7 +8,7 @@ import { detectProject } from "../src/detect.js";
 import { planFiles, installFiles } from "../src/install.js";
 import { generatedFiles, normalizeInitChoices } from "../src/generate.js";
 import { runWorkflowCommand } from "../src/cli/wf.js";
-import { runValidate, runPolicy, runRuntimes, runRuntime, runRoles } from "../src/cli/tools.js";
+import { runValidate, runPolicy, runRuntimes, runRuntime, runRoles, runStatus } from "../src/cli/tools.js";
 import { detectRuntime } from "../src/runtimes/detect.js";
 import { TARGETS, installGlobal, installOpenBot, installOrcaYaml, nextStepsFor } from "../src/targets.js";
 
@@ -39,6 +39,7 @@ Usage:
   npx @guilhermednobre/agent-kit init [directory] [options]
   npx @guilhermednobre/agent-kit install --target t3|orca|global|openbot [directory] [options]
   agent-kit wf <command> ...           workflow state for the coordinator (agent-kit wf help)
+  agent-kit status                     project state as JSON: installed, models, runs, next step
   agent-kit validate [--plan <file>]   validate .agent-kit configuration (and a plan)
   agent-kit policy check -- <command>  is this command allowed autonomously? (exit 3 = needs approval)
   agent-kit policy check --path <p>    is writing this path allowed?
@@ -75,6 +76,7 @@ const SUBCOMMANDS = {
   runtimes: runRuntimes,
   runtime: runRuntime,
   roles: runRoles,
+  status: runStatus,
 };
 
 async function main() {

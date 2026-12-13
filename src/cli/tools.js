@@ -1,9 +1,11 @@
 import { parseArgs } from "node:util";
+import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CONFIG_DIR, RUNTIMES, TIERS, loadSettings, validateAutonomy, validateConfig, validateWorkflow } from "../core/config.js";
 import { assertPlan } from "../core/engine.js";
+import { listRuns } from "../core/store.js";
 import { classifyCommand, classifyWrite } from "../core/policy.js";
 import { executionWaves } from "../core/dag.js";
 import { listAdapters } from "../runtimes/index.js";
@@ -55,6 +57,89 @@ export async function runRoles(_argv, { root = process.cwd(), out = console.log 
   });
   out(JSON.stringify({ tiers: TIERS, roles: rows }, null, 2));
   return 0;
+}
+
+// One machine-readable answer to "what state is this project in?", for a porter or a coordinator
+// that has to decide whether to install, configure, resume or simply start.
+export async function runStatus(_argv, { root = process.cwd(), out = console.log } = {}) {
+  out(JSON.stringify(await projectStatus(root), null, 2));
+  return 0;
+}
+
+const OPEN_RUN_STATES = ["planning", "running", "blocked", "failed"];
+
+export async function projectStatus(root) {
+  const cli = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8")).version;
+  const dir = join(root, CONFIG_DIR);
+  const installed = existsSync(join(dir, "config.json"));
+  const coordinatorPath = join(dir, "coordinator.md");
+  const layout = existsSync(coordinatorPath) ? "0.5" : installed ? "pre-0.5" : null;
+  const status = { root: resolve(root), cli, installed, layout, git: gitState(root) };
+  if (!installed) return { ...status, next: "install", hint: "agent-kit não está instalado: npx -y @guilhermednobre/agent-kit install --target <t3|orca>" };
+
+  const { config, autonomy, workflow } = await loadSettings(root);
+  const setupPending = layout === "0.5" && (await readFile(coordinatorPath, "utf8")).includes("<!--WORKER-SETUP-->");
+  const roles = Object.entries(config.roles || {}).map(([role, profileName]) => {
+    const profile = config.profiles?.[profileName] || {};
+    const configured = Boolean(profile.provider && (profile.provider === "coordinator" || profile.model));
+    return { role, profile: profileName, tier: profile.tier || null, provider: profile.provider || null, model: profile.model || null, configured };
+  });
+  const errors = [...validateConfig(config).errors, ...validateAutonomy(autonomy, config).errors, ...validateWorkflow(workflow, config).errors];
+  const warnings = validateConfig(config).warnings;
+  const runs = (await listRuns(root)).map((run) => ({ ...run, open: OPEN_RUN_STATES.includes(run.state) }));
+  const mapPath = join(root, ".dev", "mapa.md");
+  const environment = existsSync(mapPath) ? environmentDependencies(await readFile(mapPath, "utf8")) : null;
+
+  let next = "ready";
+  let hint = "Pronto: /executar-workflow <objetivo>.";
+  const unconfigured = roles.filter((role) => !role.configured).map((role) => role.role);
+  const open = runs.filter((run) => run.open);
+  if (layout !== "0.5") [next, hint] = ["upgrade", "Projeto de uma versão anterior: veja docs/migration.md (0.4 → 0.5)."];
+  else if (errors.length) [next, hint] = ["fix-config", `Configuração inválida: ${errors[0]}`];
+  else if (setupPending || unconfigured.length) [next, hint] = ["configure-workers", "Modelos dos agentes não configurados: rode /configurar-worker."];
+  else if (open.length) [next, hint] = ["resume-run", `Run aberto: ${open[0].id} (${open[0].state}). /retomar-workflow ou /status-workflow.`];
+
+  return {
+    ...status,
+    project: config.project?.name || null,
+    runtime: config.runtime,
+    tracker: config.tracker?.kind || null,
+    setupPending,
+    roles,
+    unconfigured,
+    valid: errors.length === 0,
+    errors,
+    warnings,
+    runs,
+    environment,
+    next,
+    hint,
+  };
+}
+
+function gitState(root) {
+  try {
+    const run = (args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    let branch;
+    try {
+      branch = run(["symbolic-ref", "--short", "HEAD"]);
+    } catch {
+      branch = run(["rev-parse", "--short", "HEAD"]);
+    }
+    const changes = run(["status", "--porcelain"]).split("\n").filter(Boolean).length;
+    return { branch, uncommittedChanges: changes };
+  } catch {
+    return null;
+  }
+}
+
+// Rows of the "Dependências de ambiente" table in .dev/mapa.md: what the checks need on this machine.
+export function environmentDependencies(text) {
+  const section = String(text).split(/^## /m).find((part) => part.startsWith("Dependências de ambiente"));
+  if (!section) return { listed: false, items: [] };
+  const rows = section.split("\n").filter((line) => /^\|/.test(line) && !/^\|\s*-/.test(line)).slice(1);
+  const items = rows.map((line) => line.split("|").slice(1, -1).map((cell) => cell.trim())).filter((cells) => cells[0]).map(([need, purpose, check]) => ({ need, purpose: purpose || "", check: check || "" }));
+  return { listed: true, items };
 }
 
 export async function runRuntimes(_argv, { out = console.log } = {}) {

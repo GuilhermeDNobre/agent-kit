@@ -109,6 +109,7 @@ agent-kit validate [--plan tasks/prd-x/plan.json]
 agent-kit policy check -- <command>        # exit 3 = needs human approval
 agent-kit policy check --path <file>
 agent-kit roles                            # role -> profile -> tier -> model
+agent-kit status                           # JSON: installed, models, runs, environment, next step
 agent-kit runtimes
 agent-kit runtime detect [--t3-tools]       # which runtime hosts this session
 agent-kit runtime set <t3|orca>            # switch: config, CLAUDE.md import, Linear route
