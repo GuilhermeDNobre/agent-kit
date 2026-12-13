@@ -4,7 +4,7 @@ description: Cria a Tech Spec a partir do PRD, com análise profunda do projeto.
 
 > **Executado por:** Claude (orquestrador), na worktree atual.
 > **Não delegue este comando a um worker** — exige o Context7 MCP e decisões de arquitetura.
-> Ver `CLAUDE.md` seção 1 (divisão de responsabilidades).
+> Ver `.agent-kit/coordinator.md` seção 1 (divisão de responsabilidades).
 
 ---
 
@@ -55,7 +55,7 @@ clarificação, apresentando as opções com trade-offs — não escolha silenci
 exemplos das rules como se a decisão já estivesse tomada.
 
 Depois que o usuário decidir, registre a escolha e a justificativa na seção "Decisões Principais"
-da Tech Spec, e atualize o `CLAUDE.md` e o `.claude/rules/README.md` na mesma passada.
+da Tech Spec, e atualize o `AGENTS.md`, o `.dev/mapa.md` e o `.claude/rules/README.md` na mesma passada.
 
 ## Fluxo de Trabalho
 

@@ -126,3 +126,21 @@ test("runtime detection: T3 tools or T3 env win, an Orca terminal is Orca, anyth
   assert.equal(detectRuntime({ TERM_PROGRAM: "Orca" }).runtime, "orca");
   assert.match(detectRuntime({ TERM_PROGRAM: "vscode" }).evidence, /default outside T3/);
 });
+
+test("T3 sends long briefs by file and short ones inline, unless briefDelivery says otherwise", async () => {
+  const { INLINE_BRIEF_MAX } = await import("../src/runtimes/t3.js");
+  const adapter = getAdapter("t3");
+  const long = "x".repeat(INLINE_BRIEF_MAX + 1);
+  const at = { ...attempt, briefPath: ".agent-kit/runs/r1/briefs/2.0.1.md" };
+  const byFile = adapter.dispatch({ root: "/repo", run, task, attempt: at, brief: long, profile, config: defaultConfig() });
+  assert.equal(byFile.briefFile, "/repo/.agent-kit/runs/r1/briefs/2.0.1.md".split("/").join(process.platform === "win32" ? "\\" : "/"));
+  assert.match(byFile.args.task, /sha256: `[0-9a-f]{64}`/);
+  assert.match(byFile.notes[0], /never paste or trim/);
+  const inline = adapter.dispatch({ root: "/repo", run, task, attempt: at, brief: "short", profile, config: defaultConfig() });
+  assert.equal(inline.args.task, "short");
+  assert.equal(inline.briefFile, undefined);
+  const forced = { ...defaultConfig(), runtimes: { t3: { briefDelivery: "file" } } };
+  assert.match(adapter.dispatch({ root: "/repo", run, task, attempt: at, brief: "short", profile, config: forced }).args.task, /Leia o arquivo inteiro/);
+  const never = { ...defaultConfig(), runtimes: { t3: { briefDelivery: "inline" } } };
+  assert.equal(adapter.dispatch({ root: "/repo", run, task, attempt: at, brief: long, profile, config: never }).args.task, long);
+});

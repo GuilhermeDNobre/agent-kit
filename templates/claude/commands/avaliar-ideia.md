@@ -4,7 +4,7 @@ description: Avalia uma ideia com evidência antes de abrir um PRD e termina em 
 
 > **Executado por:** Claude (orquestrador), na worktree atual.
 > **Não delegue este comando a um worker**: exige conversa com o usuário.
-> Ver `CLAUDE.md` seção 1 (divisão de responsabilidades).
+> Ver `.agent-kit/coordinator.md` seção 1 (divisão de responsabilidades).
 > Roda **antes** do `/criar-prd`. É leve: minutos, não horas.
 
 ---

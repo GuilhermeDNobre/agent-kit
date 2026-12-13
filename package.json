@@ -1,7 +1,7 @@
 {
   "name": "@guilhermednobre/agent-kit",
-  "version": "0.4.0",
-  "description": "Autonomous multi-agent development workflow: Claude coordinates, secondary agents implement and validate, on T3 Code or Orca",
+  "version": "0.5.0",
+  "description": "Autonomous multi-agent development workflow with levels 0-3, six roles and capability tiers: a coordinator delegates to agents on any provider, on T3 Code or Orca",
   "type": "module",
   "bin": {
     "agent-kit": "bin/cli.js"

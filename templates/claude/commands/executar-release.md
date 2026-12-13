@@ -2,6 +2,8 @@
 description: Faz a release/deploy de um run concluído. Só roda por ordem explícita do usuário. Rodado pelo coordenador.
 ---
 
+> **Coordenador:** se ainda não leu `.agent-kit/coordinator.md` nesta sessão, leia agora (e o guia de runtime da primeira linha dele). Se você recebeu um brief, você é worker: não rode este comando.
+
 > **Executado por:** coordenador (papel `release`).
 > **Quando:** somente quando o usuário pedir explicitamente a release, nesta conversa.
 

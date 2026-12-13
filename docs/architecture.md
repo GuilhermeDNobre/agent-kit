@@ -108,6 +108,23 @@ An adapter turns the same core inputs into runtime-specific instructions:
 `local` only marks events as synced. `linear` mirrors runs into Linear (see `docs/linear.md`).
 Tracker calls are outside the core and never block a transition: failures leave events queued.
 
+## Levels and the final audit
+
+`run.level` (1–3, from `wf new --level` or `plan.level`) selects `workflow.levels[level]`:
+`taskGates` (`all` | `on-trigger` | `none`) decides which tasks enter per-task gates after their
+checks — a task without gates completes as soon as its checks pass — and `finalAudit` adds one
+review over the whole diff (`run.base` is the `git rev-parse HEAD` at `wf new`). `wf audit` writes
+`final-audit.<n>.diff` and a brief; a rejection appends a `fix-<n>` task carrying every finding,
+bounded by `fixRounds`, after which the coordinator records a ruling. Runs without a level keep the
+0.4 behaviour (every applicable gate on every task).
+
+## Roles and briefs
+
+`ROLE_FILES` (briefing.js) maps each task role to a file in `.claude/agents/`; its body (frontmatter
+stripped, capped at 8 KB) is inlined as `## PAPEL` in task, gate and final-audit briefs. Claude
+subagents read the same files natively, so one role definition serves every provider. The
+coordinator contract lives in `.agent-kit/coordinator.md`, which workers never load.
+
 ## Hooks
 
 - `PreToolUse` → `.agent-kit/hooks/pretooluse.mjs`: classifies Bash/PowerShell commands and file

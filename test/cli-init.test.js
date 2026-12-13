@@ -69,13 +69,14 @@ test("runtime detect reads the session and runtime set switches config, CLAUDE.m
   assert.deepEqual([plain.runtime, plain.matches], ["orca", false]);
 
   const result = JSON.parse(cli(dir, "runtime", "set", "orca").stdout);
-  assert.equal(result.claudeMd, "updated");
+  assert.equal(result.coordinator, "updated");
   const config = JSON.parse(await readFile(join(dir, ".agent-kit", "config.json"), "utf8"));
   assert.equal(config.runtime, "orca");
   assert.equal(config.tracker.linear.via, "orca");
-  const claudeMd = await readFile(join(dir, "CLAUDE.md"), "utf8");
-  assert.match(claudeMd, /^@AGENTS\.md\r?\n@\.agent-kit\/runtime\/orca\.md\r?\n/);
-  assert.doesNotMatch(claudeMd, /runtime\/t3\.md/);
+  const coordinator = await readFile(join(dir, ".agent-kit", "coordinator.md"), "utf8");
+  assert.match(coordinator, /^@\.agent-kit\/runtime\/orca\.md\r?\n/);
+  assert.doesNotMatch(coordinator, /runtime\/t3\.md/);
+  assert.doesNotMatch(await readFile(join(dir, "CLAUDE.md"), "utf8"), /runtime\//);
   assert.equal(cli(dir, "runtime", "set", "k8s").code, 1);
 });
 

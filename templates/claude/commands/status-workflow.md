@@ -2,6 +2,8 @@
 description: Mostra o estado de um run do agent-kit - tarefas, gates, bloqueios e o que falta para concluir. Rodado pelo coordenador.
 ---
 
+> **Coordenador:** se ainda não leu `.agent-kit/coordinator.md` nesta sessão, leia agora (e o guia de runtime da primeira linha dele). Se você recebeu um brief, você é worker: não rode este comando.
+
 > **Executado por:** coordenador. Somente leitura — não despacha nem altera nada.
 
 ---

@@ -48,3 +48,17 @@ test("an approval cannot hide blocking findings and a rejection needs findings",
   assert.match(parseReview(fence("agent-kit-review", { verdict: "rejected", findings: [] })).errors[0], /must list findings/);
   assert.equal(parseReview(fence("agent-kit-review", { verdict: "approved", findings: [{ severity: "low", title: "nit" }] })).valid, true);
 });
+
+test("a medium finding blocks an approval unless the reviewer justifies it in accepted", () => {
+  const medium = { severity: "medium", title: "Safari", detail: "copy after await" };
+  const plain = parseReview(fence("agent-kit-review", { verdict: "approved", findings: [medium] }));
+  assert.equal(plain.valid, true);
+  assert.equal(plain.review.verdict, "rejected");
+  assert.match(plain.review.downgraded, /without an "accepted" justification/);
+  const justified = parseReview(fence("agent-kit-review", { verdict: "approved", findings: [{ ...medium, accepted: "Safari is out of scope this release" }] }));
+  assert.equal(justified.review.verdict, "approved");
+  assert.match(justified.review.findings[0], /\[aceito: Safari is out of scope/);
+  const allowed = parseReview(fence("agent-kit-review", { verdict: "approved", findings: [medium] }), { medium: "allow" });
+  assert.equal(allowed.review.verdict, "approved");
+  assert.equal(allowed.review.downgraded, undefined);
+});

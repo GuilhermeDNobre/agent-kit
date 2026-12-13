@@ -6,7 +6,7 @@ import {
   canTransitionWorkflow,
 } from "./states.js";
 import { executionWaves, selectDispatchable, validateGraph } from "./dag.js";
-import { validatePlan } from "./config.js";
+import { DEFAULT_TRIGGERS, levelSettings, validatePlan } from "./config.js";
 
 const TASK_FIELDS = ["id", "title", "role", "profile", "tags", "dependsOn", "files", "doc", "context", "acceptance", "validation", "tracker"];
 
@@ -27,13 +27,17 @@ export function assertPlan(plan) {
   if (errors.length) throw new Error(`Invalid plan:\n- ${errors.join("\n- ")}`);
 }
 
-export function createRun({ id, objective, plan, runtime, now, completed = [] }) {
+export function createRun({ id, objective, plan, runtime, now, completed = [], level, base = null }) {
   assertPlan(plan);
+  const chosenLevel = normalizeLevel(level ?? plan.level);
   const run = {
     id,
     objective: objective || plan.objective || "",
     feature: plan.feature || null,
     runtime,
+    level: chosenLevel,
+    base,
+    finalAudit: null,
     state: "planning",
     createdAt: now,
     updatedAt: now,
@@ -57,6 +61,14 @@ export function createRun({ id, objective, plan, runtime, now, completed = [] })
   setWorkflowState(run, "running", "plan accepted", now);
   refreshReadiness(run, now);
   return run;
+}
+
+export function normalizeLevel(level) {
+  if (level === undefined || level === null || level === "") return null;
+  const value = Number(level);
+  if (value === 0) throw new Error("Nível 0 não cria run: o coordenador faz a mudança, roda um comando de verificação e cola a saída.");
+  if (![1, 2, 3].includes(value)) throw new Error(`Invalid level "${level}": use 1, 2 or 3`);
+  return value;
 }
 
 function log(run, entry) {
@@ -110,7 +122,7 @@ function minutesSince(iso, now) {
   return (Date.parse(now) - Date.parse(iso)) / 60000;
 }
 
-export function nextActions(run, autonomy, now) {
+export function nextActions(run, autonomy, now, workflow) {
   refreshReadiness(run, now);
   const tasks = orderedTasks(run);
   const running = tasks.filter((task) => task.state === "running");
@@ -138,7 +150,89 @@ export function nextActions(run, autonomy, now) {
     blocked: tasks.filter((task) => task.state === "blocked").map((task) => ({ id: task.id, reason: lastReason(run, task.id) })),
     failed: tasks.filter((task) => task.state === "failed").map((task) => ({ id: task.id, reason: lastReason(run, task.id) })),
     allTasksDone: tasks.every((task) => TERMINAL_TASK_STATES.includes(task.state)),
+    level: run.level ?? null,
+    finalAudit: finalAuditSummary(run, workflow),
   };
+}
+
+function finalAuditSummary(run, workflow) {
+  const settings = levelSettings(workflow, run.level);
+  if (!settings?.finalAudit) return null;
+  const tasks = orderedTasks(run);
+  const done = tasks.every((task) => TERMINAL_TASK_STATES.includes(task.state));
+  const audit = run.finalAudit;
+  const stale = audit && lastTaskChange(run) > audit.at;
+  if (audit?.status === "pending") return { state: "in-progress", runtimeRef: audit.runtimeRef || null };
+  if (audit && ["approved", "ruled"].includes(audit.status) && !stale) return { state: audit.status };
+  if (!done) return { state: "waiting-for-tasks" };
+  return { state: "ready", next: `agent-kit wf audit ${run.id}`, round: (audit?.rounds || 0) + 1 };
+}
+
+// ---- Final audit (levels 2 and 3): one review over the whole diff of the run -------------
+
+export function startFinalAudit(run, { profile, executor, now, workflow }) {
+  const settings = levelSettings(workflow, run.level);
+  if (!settings?.finalAudit) throw new Error(`Run ${run.id} (level ${run.level ?? "none"}) has no final audit`);
+  const open = orderedTasks(run).filter((task) => !TERMINAL_TASK_STATES.includes(task.state));
+  if (open.length) throw new Error(`Final audit needs every task done; still open: ${open.map((task) => `${task.id} (${task.state})`).join(", ")}`);
+  const previous = run.finalAudit;
+  run.finalAudit = { status: "pending", profile, executor, dispatchedAt: now, at: now, runtimeRef: null, rounds: previous?.rounds || 0, fixRounds: previous?.fixRounds || 0, review: null, history: previous?.history || [] };
+  log(run, { at: now, scope: "workflow", id: run.id, from: null, to: "final-audit", reason: `final audit started (${profile})` });
+  return run.finalAudit;
+}
+
+export function bindFinalAuditRef(run, runtimeRef, now) {
+  if (run.finalAudit?.status !== "pending") throw new Error(`Run ${run.id} has no final audit in progress`);
+  run.finalAudit.runtimeRef = runtimeRef;
+  log(run, { at: now, scope: "workflow", id: run.id, from: null, to: "bound", reason: `final audit runtime ref ${runtimeRef}` });
+  return run.finalAudit;
+}
+
+export function recordFinalAudit(run, { verdict, reviewer, findings = [] }, now, workflow) {
+  const audit = run.finalAudit;
+  if (audit?.status !== "pending") throw new Error(`Run ${run.id} has no final audit in progress (agent-kit wf audit ${run.id})`);
+  if (!["approved", "rejected"].includes(verdict)) throw new Error('verdict must be "approved" or "rejected"');
+  const implementers = new Set(orderedTasks(run).flatMap((task) => task.attempts.map((attempt) => attempt.executor)).filter((id) => id && id !== "coordinator"));
+  if (implementers.has(reviewer)) throw new Error(`The final audit must be independent: reviewer "${reviewer}" implemented tasks of this run`);
+  audit.status = verdict;
+  audit.at = now;
+  audit.rounds += 1;
+  audit.review = { at: now, verdict, reviewer, findings };
+  audit.history.push({ at: now, verdict, reviewer, findings: findings.length });
+  log(run, { at: now, scope: "workflow", id: run.id, from: "final-audit", to: verdict, reason: `final audit ${verdict} by ${reviewer}${findings.length ? `: ${findings.length} finding(s)` : ""}` });
+  if (verdict === "approved") return { next: "complete", then: `agent-kit wf complete ${run.id}` };
+  const allowed = levelSettings(workflow, run.level)?.fixRounds ?? 1;
+  if (audit.fixRounds >= allowed) {
+    return { next: "ruling", findings, note: `Fix rounds exhausted (${allowed}). Decide: record a ruling (agent-kit wf ruling ${run.id} --text "...") or replan.` };
+  }
+  audit.fixRounds += 1;
+  const fixId = `fix-${audit.fixRounds}`;
+  const files = [...new Set(orderedTasks(run).filter((task) => task.state === "completed").flatMap((task) => task.files))];
+  const spec = {
+    id: fixId,
+    title: `Corrigir achados da auditoria final (rodada ${audit.fixRounds})`,
+    role: "implementation",
+    tags: [],
+    files: files.length ? files : ["**"],
+    acceptance: findings.length ? findings : ["Resolver os achados bloqueantes da auditoria final"],
+    validation: [],
+  };
+  run.tasks[fixId] = { ...pickTask(spec), state: "pending", attempts: [], fixCycles: 0, budgetBase: 0, fix: { kind: "final-audit", details: "Uma tarefa cobre todos os achados. Corrija a causa de cada um.", findings, fromAttempt: audit.rounds, profile: null }, notes: [] };
+  run.order.push(fixId);
+  log(run, { at: now, scope: "task", id: fixId, from: null, to: "pending", reason: "added by the final audit" });
+  refreshReadiness(run, now);
+  syncWorkflow(run, now);
+  return { next: "dispatch", task: fixId, note: "One fix task covers every finding; after it passes, run the final audit again (fresh)." };
+}
+
+export function recordRuling(run, text, now) {
+  const audit = run.finalAudit;
+  if (!audit || audit.status !== "rejected") throw new Error(`Run ${run.id} has no rejected final audit to rule on`);
+  audit.status = "ruled";
+  audit.at = now;
+  audit.ruling = { at: now, text };
+  log(run, { at: now, scope: "workflow", id: run.id, from: "final-audit", to: "ruled", reason: `ruling: ${text}` });
+  return audit;
 }
 
 function reviewSummary(task) {
@@ -245,6 +339,19 @@ export function recordReport(run, taskId, parsed, autonomy, now) {
   return applyFailure(run, taskId, { kind: "worker", details: parsed.report.summary }, autonomy, now);
 }
 
+export function hasTrigger(task, workflow) {
+  const triggers = workflow?.triggers || DEFAULT_TRIGGERS;
+  return (task.tags || []).some((tag) => triggers.includes(tag));
+}
+
+// Gates for one task in a run. Runs without a level keep the 0.4 behaviour: every applicable gate.
+export function gatesForRun(run, task, workflow) {
+  const settings = levelSettings(workflow, run.level);
+  if (!settings || settings.taskGates === "all") return applicableGates(task, workflow);
+  if (settings.taskGates === "on-trigger" && hasTrigger(task, workflow)) return applicableGates(task, workflow);
+  return {};
+}
+
 export function applicableGates(task, workflow) {
   const gates = workflow?.gates?.length ? workflow.gates : [{ id: "review", role: "review", when: "always" }];
   const chosen = gates.filter((gate) => {
@@ -272,8 +379,14 @@ export function recordChecks(run, taskId, checks, autonomy, now, workflow) {
     return applyFailure(run, taskId, { kind: "checks", details: "task has no validation commands and requireTaskChecks is on" }, autonomy, now);
   }
   if (checks.passed) {
-    attempt.gates = applicableGates(task, workflow);
+    attempt.gates = gatesForRun(run, task, workflow);
     setTaskState(run, taskId, "review", checks.skipped ? "no task checks defined; review must cover behaviour" : "checks passed", now);
+    if (Object.keys(attempt.gates).length === 0) {
+      setTaskState(run, taskId, "completed", `level ${run.level}: no per-task gate${levelSettings(workflow, run.level)?.finalAudit ? "; covered by the final audit" : ""}`, now);
+      refreshReadiness(run, now);
+      syncWorkflow(run, now);
+      return { next: "continue", gates: [] };
+    }
     return { next: "review" };
   }
   const failing = checks.results.filter((result) => !result.passed && result.required).map((result) => result.name);
@@ -411,7 +524,7 @@ export function recordFinalChecks(run, checks, now) {
   log(run, { at: now, scope: "workflow", id: run.id, from: null, to: "final-checks", reason: checks.passed ? "final checks passed" : "final checks failed" });
 }
 
-export function completionStatus(run, autonomy, config) {
+export function completionStatus(run, autonomy, config, workflow) {
   const missing = [];
   const tasks = orderedTasks(run);
   const rules = autonomy.completion;
@@ -424,6 +537,12 @@ export function completionStatus(run, autonomy, config) {
     else if (!run.finalChecks) missing.push("final checks have not run (agent-kit wf verify <run> --final)");
     else if (!run.finalChecks.passed) missing.push("final checks failed");
     else if (lastTaskChange(run) > run.finalChecks.at) missing.push("final checks are older than the last task change");
+  }
+  const levelRules = levelSettings(workflow, run.level);
+  if (rules.requireIndependentReview && levelRules?.finalAudit) {
+    const audit = run.finalAudit;
+    if (!audit || !["approved", "ruled"].includes(audit.status)) missing.push("final audit not approved (agent-kit wf audit <run>)");
+    else if (lastTaskChange(run) > audit.at) missing.push("final audit is older than the last task change; audit again");
   }
   if (rules.requireIndependentReview) {
     const unreviewed = tasks.filter((task) => {
@@ -441,8 +560,8 @@ function lastTaskChange(run) {
   return entries.length ? entries[entries.length - 1].at : "";
 }
 
-export function completeRun(run, autonomy, config, now) {
-  const status = completionStatus(run, autonomy, config);
+export function completeRun(run, autonomy, config, now, workflow) {
+  const status = completionStatus(run, autonomy, config, workflow);
   if (!status.complete) return status;
   setWorkflowState(run, "completed", "all completion criteria met", now);
   return status;

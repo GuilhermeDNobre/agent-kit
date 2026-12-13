@@ -4,24 +4,25 @@ import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { execFileSync } from "node:child_process";
 import { runWorkflowCommand } from "../src/cli/wf.js";
 import { runPolicy, runValidate } from "../src/cli/tools.js";
 import { buildConfig } from "../src/generate.js";
-import { defaultAutonomy, defaultWorkflow } from "../src/core/config.js";
+import { defaultAutonomy, defaultWorkflow, legacyWorkflow } from "../src/core/config.js";
 
 const WORKER_MODEL = "model-standard";
 
-async function project({ checks = [{ name: "ok", command: "node -e \"process.exit(0)\"", required: true }], tracker = "local", via = null } = {}) {
+async function project({ checks = [{ name: "ok", command: "node -e \"process.exit(0)\"", required: true }], tracker = "local", via = null, workflow = legacyWorkflow() } = {}) {
   const root = await mkdtemp(join(tmpdir(), "agent-kit-wf-"));
   const config = buildConfig({ detected: { stack: "Node.js", manifest: "package.json", commands: {} }, answers: { name: "demo", description: "d" }, choices: { runtime: "t3", tracker, linearTeam: tracker === "linear" ? "ENG" : null } });
   config.checks = checks;
   if (via) config.tracker.linear.via = via;
-  for (const name of ["fast", "standard", "advanced"]) config.profiles[name].model = WORKER_MODEL;
+  for (const name of ["fast", "standard", "advanced"]) Object.assign(config.profiles[name], { provider: "antigravity", model: WORKER_MODEL });
   config.profiles.validator = { provider: "claudeAgent", model: "model-validator", options: {} };
   await mkdir(join(root, ".agent-kit"), { recursive: true });
   await writeFile(join(root, ".agent-kit", "config.json"), JSON.stringify(config));
   await writeFile(join(root, ".agent-kit", "autonomy.json"), JSON.stringify(defaultAutonomy()));
-  await writeFile(join(root, ".agent-kit", "workflow.json"), JSON.stringify(defaultWorkflow()));
+  await writeFile(join(root, ".agent-kit", "workflow.json"), JSON.stringify(workflow));
   await mkdir(join(root, "tasks", "prd-x", "itemized-tasks"), { recursive: true });
   await writeFile(join(root, "tasks", "prd-x", "itemized-tasks", "1_task.md"), "# Tarefa 1.0\nDetalhe X");
   await writeFile(
@@ -202,4 +203,148 @@ test("validate and policy report through exit codes", async () => {
   assert.equal(await runPolicy(["check", "--", "npm", "test"], { root, out: () => {} }), 0);
   assert.equal(await runPolicy(["check", "--", "npm", "publish"], { root, out: () => {} }), 3);
   assert.equal(await runPolicy(["check", "--path", ".env"], { root, out: () => {} }), 3);
+});
+
+test("level 2: tasks without trigger tags skip per-task gates; one final audit over the diff closes the run", async () => {
+  const root = await project({ workflow: defaultWorkflow() });
+  const created = await wf(root, "new", "r2", "--plan", "tasks/prd-x/plan.json", "--level", "2", "--objective", "demo");
+  assert.equal(created.json.level, 2);
+  await wf(root, "dispatch", "r2", "1.0");
+  await wf(root, "started", "r2", "1.0", "--ref", "t3-task-1");
+  await report(root, "r2", "1.0");
+  const verified = await wf(root, "verify", "r2", "1.0");
+  assert.equal(verified.json.state, "completed");
+  assert.equal(verified.json.next, "continue");
+  await wf(root, "cancel", "r2", "2.0", "--reason", "out of scope");
+
+  let next = await wf(root, "next", "r2");
+  assert.equal(next.json.finalAudit.state, "ready");
+  assert.match(next.json.completion.missing.join(), /final audit not approved/);
+
+  const audit = await wf(root, "audit", "r2");
+  assert.equal(audit.json.call.tool, "delegate_task");
+  assert.equal(audit.json.call.args.role, "review");
+  assert.match(audit.json.call.args.task, /Auditoria final/);
+  assert.equal(audit.json.reviewer, "claudeAgent:model-validator");
+  await wf(root, "started", "r2", "--final", "--ref", "t3-audit-1");
+
+  await assert.rejects(() => wf(root, "review", "r2", "--final", "--reviewer", "antigravity:model-standard", "--verdict", "approved"), /independent/);
+  const rejected = await wf(root, "review", "r2", "--final", "--reviewer", audit.json.reviewer, "--verdict", "rejected", "--finding", "src/core/x.js:3 falta validar entrada");
+  assert.equal(rejected.json.next, "dispatch");
+  assert.equal(rejected.json.task, "fix-1");
+  const fix = await wf(root, "dispatch", "r2", "fix-1");
+  assert.match(fix.json.call.args.task, /falta validar entrada/);
+  await wf(root, "started", "r2", "fix-1", "--ref", "t3-fix-1");
+  await report(root, "r2", "fix-1");
+  assert.equal((await wf(root, "verify", "r2", "fix-1")).json.state, "completed");
+
+  await wf(root, "audit", "r2");
+  const again = await wf(root, "review", "r2", "--final", "--reviewer", audit.json.reviewer, "--verdict", "rejected", "--finding", "ainda falta");
+  assert.equal(again.json.next, "ruling");
+  await wf(root, "ruling", "r2", "--text", "achado restante é cosmético; aceito");
+  await wf(root, "verify", "r2", "--final");
+  const done = await wf(root, "complete", "r2");
+  assert.equal(done.code, 0);
+  assert.equal(done.json.state, "completed");
+});
+
+test("level 2: a task with a trigger tag still gets per-task gates", async () => {
+  const root = await project({ workflow: defaultWorkflow() });
+  const plan = { tasks: [{ id: "1.0", title: "Login", tags: ["auth"], files: ["src/auth/**"], acceptance: ["works"], validation: ["node -e \"process.exit(0)\""] }] };
+  await writeFile(join(root, "plan-auth.json"), JSON.stringify(plan));
+  await wf(root, "new", "r3", "--plan", "plan-auth.json", "--level", "2");
+  await wf(root, "dispatch", "r3", "1.0");
+  await wf(root, "started", "r3", "1.0", "--ref", "x");
+  await report(root, "r3", "1.0");
+  const verified = await wf(root, "verify", "r3", "1.0");
+  assert.equal(verified.json.state, "review");
+  const next = await wf(root, "next", "r3");
+  assert.deepEqual(next.json.awaitingReview[0].ready, ["audit"]);
+});
+
+test("level 0 never creates a run", async () => {
+  const root = await project({ workflow: defaultWorkflow() });
+  await assert.rejects(() => wf(root, "new", "r0", "--plan", "tasks/prd-x/plan.json", "--level", "0"), /Nível 0 não cria run/);
+});
+
+test("briefs inline the role file, so any provider works under the same role", async () => {
+  const root = await project({ workflow: defaultWorkflow() });
+  await mkdir(join(root, ".claude", "agents"), { recursive: true });
+  await writeFile(join(root, ".claude", "agents", "construtor.md"), "---\nname: construtor\ntools: Read\n---\n\nVocê é o **Construtor**. Teste primeiro.\n");
+  await wf(root, "new", "r4", "--plan", "tasks/prd-x/plan.json", "--level", "2");
+  const dispatched = await wf(root, "dispatch", "r4", "1.0");
+  assert.match(dispatched.json.call.args.task, /## PAPEL — construtor/);
+  assert.match(dispatched.json.call.args.task, /Teste primeiro/);
+  assert.doesNotMatch(dispatched.json.call.args.task, /tools: Read/);
+});
+
+test("the final audit diff includes the full content of files the workers created", async () => {
+  const root = await project({ workflow: defaultWorkflow() });
+  const git = (...args) => execFileSync("git", args, { cwd: root, stdio: "ignore" });
+  git("init", "-q");
+  git("-c", "user.email=t@t", "-c", "user.name=t", "add", "-A");
+  git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "base");
+  await wf(root, "new", "r5", "--plan", "tasks/prd-x/plan.json", "--level", "2");
+  await wf(root, "dispatch", "r5", "1.0");
+  await wf(root, "started", "r5", "1.0", "--ref", "x");
+  await mkdir(join(root, "src", "core"), { recursive: true });
+  await writeFile(join(root, "src", "core", "novo.js"), "export const marcador = 42;\n");
+  await report(root, "r5", "1.0");
+  await wf(root, "verify", "r5", "1.0");
+  await wf(root, "cancel", "r5", "2.0", "--reason", "x");
+  const audit = await wf(root, "audit", "r5");
+  const diff = await readFile(join(root, audit.json.diffPath), "utf8");
+  assert.match(diff, /marcador = 42/);
+  assert.doesNotMatch(diff, /\.agent-kit\/runs\//);
+});
+
+test("a check that cannot start is an environment error: exit 4, nothing recorded, no attempt spent", async () => {
+  const root = await project({ checks: [{ name: "test", command: "agent-kit-no-such-tool-xyz --run", required: true, perTask: true }] });
+  const plan = JSON.parse(await readFile(join(root, "tasks", "prd-x", "plan.json"), "utf8"));
+  plan.tasks[0].validation = [];
+  await writeFile(join(root, "tasks", "prd-x", "plan.json"), JSON.stringify(plan));
+  await wf(root, "new", "r1", "--plan", "tasks/prd-x/plan.json");
+  await wf(root, "dispatch", "r1", "1.0");
+  await report(root, "r1", "1.0");
+  const verified = await wf(root, "verify", "r1", "1.0");
+  assert.equal(verified.code, 4);
+  assert.equal(verified.json.environment, true);
+  assert.equal(verified.json.next, "fix-environment");
+  assert.match(verified.json.hint, /Dependências de ambiente/);
+  if (process.platform !== "win32") assert.deepEqual(verified.json.missing, ["agent-kit-no-such-tool-xyz"]);
+  const status = await wf(root, "status", "r1");
+  const task = status.json.tasks?.find?.((entry) => entry.id === "1.0") || status.json.tasks?.["1.0"];
+  assert.equal(task.state, "testing");
+  const final = await wf(root, "verify", "r1", "--final");
+  assert.equal(final.code, 4);
+  assert.equal(final.json.final, true);
+});
+
+test("an approval that carries an unjustified medium finding is recorded as a rejection", async () => {
+  const root = await project();
+  await wf(root, "new", "r1", "--plan", "tasks/prd-x/plan.json");
+  await wf(root, "dispatch", "r1", "1.0");
+  await report(root, "r1", "1.0");
+  await wf(root, "verify", "r1", "1.0");
+  const next = await wf(root, "next", "r1");
+  const gate = next.json.awaitingReview[0].ready[0];
+  await wf(root, "gate", "r1", "1.0", gate);
+  const file = join(root, "review.md");
+  await writeFile(file, "```agent-kit-review\n" + JSON.stringify({ verdict: "approved", findings: [{ severity: "medium", title: "Safari", detail: "copy after await" }] }) + "\n```\n");
+  const reviewed = await wf(root, "review", "r1", "1.0", "--gate", gate, "--reviewer", "claudeAgent:model-validator", "--file", file);
+  assert.equal(reviewed.json.verdict, "rejected");
+  assert.match(reviewed.json.downgraded, /medium/);
+});
+
+test("a long brief goes to T3 by file: the call carries a pointer with the absolute path and hash", async () => {
+  const root = await project();
+  await writeFile(join(root, "tasks", "prd-x", "itemized-tasks", "1_task.md"), "# Tarefa 1.0\n" + "detalhe ".repeat(1400));
+  await wf(root, "new", "r1", "--plan", "tasks/prd-x/plan.json");
+  const dispatched = await wf(root, "dispatch", "r1", "1.0");
+  const brief = await readFile(join(root, dispatched.json.briefPath), "utf8");
+  assert.ok(brief.length > 12000);
+  assert.equal(dispatched.json.call.briefFile, join(root, dispatched.json.briefPath));
+  assert.match(dispatched.json.call.args.task, /Leia o arquivo inteiro/);
+  assert.ok(dispatched.json.call.args.task.includes(join(root, dispatched.json.briefPath)));
+  assert.ok(dispatched.json.call.args.task.length < 1000);
 });

@@ -8,8 +8,9 @@ import { detectProject } from "../src/detect.js";
 import { planFiles, installFiles } from "../src/install.js";
 import { generatedFiles, normalizeInitChoices } from "../src/generate.js";
 import { runWorkflowCommand } from "../src/cli/wf.js";
-import { runValidate, runPolicy, runRuntimes, runRuntime } from "../src/cli/tools.js";
+import { runValidate, runPolicy, runRuntimes, runRuntime, runRoles } from "../src/cli/tools.js";
 import { detectRuntime } from "../src/runtimes/detect.js";
+import { TARGETS, installGlobal, installOpenBot, installOrcaYaml, nextStepsFor } from "../src/targets.js";
 
 const TEMPLATES_DIR = fileURLToPath(new URL("../templates/", import.meta.url));
 const PACKAGE_JSON = fileURLToPath(new URL("../package.json", import.meta.url));
@@ -25,6 +26,7 @@ const OPTIONS = {
   force: { type: "boolean", default: false },
   yes: { type: "boolean", short: "y", default: false },
   "dry-run": { type: "boolean", default: false },
+  target: { type: "string" },
   help: { type: "boolean", short: "h", default: false },
   version: { type: "boolean", short: "v", default: false },
 };
@@ -34,10 +36,12 @@ agent-kit — scaffolds and runs an autonomous coordinator / worker workflow.
 
 Usage:
   npx @guilhermednobre/agent-kit init [directory] [options]
+  npx @guilhermednobre/agent-kit install --target t3|orca|global|openbot [directory] [options]
   agent-kit wf <command> ...           workflow state for the coordinator (agent-kit wf help)
   agent-kit validate [--plan <file>]   validate .agent-kit configuration (and a plan)
   agent-kit policy check -- <command>  is this command allowed autonomously? (exit 3 = needs approval)
   agent-kit policy check --path <p>    is writing this path allowed?
+  agent-kit roles                      role -> profile -> capability tier -> model
   agent-kit runtimes                   list runtime adapters
   agent-kit runtime detect [--t3-tools] which runtime hosts this session (Orca, T3)
   agent-kit runtime set <t3|orca>      switch the project's runtime (config + CLAUDE.md import)
@@ -68,6 +72,7 @@ const SUBCOMMANDS = {
   policy: runPolicy,
   runtimes: runRuntimes,
   runtime: runRuntime,
+  roles: runRoles,
 };
 
 async function main() {
@@ -79,6 +84,7 @@ async function main() {
   if (values.help) return void console.log(HELP.trim());
   if (values.version) return void console.log(await readVersion());
 
+  if (positionals[0] === "install") return runInstall(resolve(positionals[1] || process.cwd()), values);
   if (positionals[0] && positionals[0] !== "init") {
     console.error(`Unknown command: ${positionals[0]}\n${HELP.trim()}`);
     return 1;
@@ -88,12 +94,33 @@ async function main() {
   return 0;
 }
 
+async function runInstall(targetDir, flags) {
+  const target = flags.target;
+  if (!TARGETS.includes(target)) throw new Error(`install needs --target ${TARGETS.join("|")}`);
+  const options = { force: flags.force, dryRun: flags["dry-run"] };
+  let results = [];
+  if (target === "global") results = await installGlobal(TEMPLATES_DIR, options);
+  else if (target === "openbot") results = await installOpenBot(TEMPLATES_DIR, targetDir, options);
+  else {
+    await runInit(targetDir, { ...flags, runtime: target }, { quiet: true });
+    if (target === "orca") {
+      const detected = await detectProject(targetDir);
+      results = await installOrcaYaml(targetDir, { installCommand: detected.commands?.install, ...options });
+    }
+  }
+  for (const result of results) console.log(`  ${result.action.padEnd(18)} ${result.target}`);
+  console.log("");
+  console.log(`Target ${target} — next steps:`);
+  nextStepsFor(target).forEach((step, index) => console.log(`  ${index + 1}. ${step}`));
+  return 0;
+}
+
 async function readVersion() {
   const pkg = JSON.parse(await readFile(PACKAGE_JSON, "utf8"));
   return pkg.version;
 }
 
-async function runInit(targetDir, flags) {
+async function runInit(targetDir, flags, { quiet = false } = {}) {
   const detected = await detectProject(targetDir);
   const mode = resolveMode(flags.mode, detected.mode);
   const choices = normalizeInitChoices(flags);
@@ -123,7 +150,7 @@ async function runInit(targetDir, flags) {
     dryRun: flags["dry-run"],
   });
 
-  report(results, flags["dry-run"], mode, choices);
+  report(results, flags["dry-run"], mode, choices, quiet);
 }
 
 function resolveMode(requested, detected) {
@@ -194,7 +221,7 @@ function decodeChoice(answer) {
   return "skip";
 }
 
-function report(results, dryRun, mode, choices) {
+function report(results, dryRun, mode, choices, quiet = false) {
   const counts = results.reduce((acc, result) => {
     acc[result.action] = (acc[result.action] || 0) + 1;
     return acc;
@@ -204,7 +231,7 @@ function report(results, dryRun, mode, choices) {
   }
   console.log("");
   console.log(dryRun ? "Dry run — nothing was written." : summarize(counts));
-  if (!dryRun) printNextSteps(mode, choices);
+  if (!dryRun && !quiet) printNextSteps(mode, choices);
 }
 
 function summarize(counts) {

@@ -4,7 +4,7 @@ description: Cruza PRD, TechSpec e Tasks antes do despacho e aponta lacunas e co
 
 > **Executado por:** Claude (orquestrador), na worktree atual.
 > **Não delegue este comando a um worker**: decide se o plano está pronto para despachar.
-> Ver `CLAUDE.md` seção 1 (divisão de responsabilidades).
+> Ver `.agent-kit/coordinator.md` seção 1 (divisão de responsabilidades).
 > Roda **depois** de `/criar-tasks` e **antes** do primeiro `/executar-task`.
 
 ---
