@@ -1,8 +1,22 @@
 import { spawn } from "node:child_process";
+import { statSync } from "node:fs";
+import { delimiter, isAbsolute, join, resolve as resolvePath } from "node:path";
 
 const OUTPUT_TAIL = 4000;
 
 export function runCommand(command, { cwd, timeoutSeconds = 900, env } = {}) {
+  const missing = missingProgram(command, { cwd, env: env || process.env });
+  if (missing) {
+    return Promise.resolve({
+      command,
+      exitCode: null,
+      passed: false,
+      timedOut: false,
+      durationMs: 0,
+      output: `not run: "${missing}" was not found on PATH`,
+      environmentError: { kind: "command-not-found", missing },
+    });
+  }
   return new Promise((resolve) => {
     const started = Date.now();
     const child = spawn(command, { cwd, shell: true, env: env || process.env, windowsHide: true });
@@ -41,7 +55,49 @@ export function runCommand(command, { cwd, timeoutSeconds = 900, env } = {}) {
 // it is an environment problem the coordinator fixes before verifying again.
 // POSIX shells exit 127 for "command not found"; cmd.exe exits 9009 / prints "is not recognized".
 const NOT_FOUND = /(?:^|[\s:])([\w@./+-]+): (?:command )?not found\s*$/m;
-const WINDOWS_NOT_FOUND = /'([^']+)' is not recognized as an internal or external command/;
+// cmd.exe exits 1 (not 9009) under `cmd /c` and its message is localized, so on Windows the
+// reliable signal is the PATH lookup in missingProgram; these patterns are a second line.
+const WINDOWS_NOT_FOUND = /'([^']+)' (?:is not recognized as an internal or external command|não é reconhecido como um comando interno|no se reconoce como un comando interno)/;
+
+// Shell words that are not programs on PATH: never reported as missing.
+const SHELL_WORDS = new Set([
+  "cd", "echo", "set", "export", "test", "[", "true", "false", "exit", "exec", "env", "source", ".",
+  "if", "for", "while", "call", "start", "type", "dir", "copy", "del", "rem", "pushd", "popd", "time", "command",
+]);
+
+// The first program of a check, resolved the way the shell would. Returns its name when it is not
+// on PATH (and not a path that exists), or null when it is found or cannot be judged safely.
+export function missingProgram(command, { cwd = process.cwd(), env = process.env, platform = process.platform } = {}) {
+  const words = String(command).trim().split(/\s+/);
+  let index = 0;
+  while (index < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[index])) index += 1;
+  let name = (words[index] || "").replace(/^["']|["']$/g, "");
+  if (!name || /[$`(){}<>|&;*?%!]/.test(name) || SHELL_WORDS.has(name.toLowerCase())) return null;
+  const isFile = (path) => {
+    try {
+      return statSync(path).isFile();
+    } catch {
+      return false;
+    }
+  };
+  const extensions = platform === "win32"
+    ? ["", ...String(envValue(env, "PATHEXT") || ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean)]
+    : [""];
+  const candidates = (base) => extensions.flatMap((ext) => [base + ext, base + ext.toLowerCase()]);
+  if (name.includes("/") || name.includes("\\")) {
+    const base = isAbsolute(name) ? name : resolvePath(cwd || ".", name);
+    return candidates(base).some(isFile) ? null : name;
+  }
+  const dirs = String(envValue(env, "PATH") || "").split(platform === "win32" ? ";" : delimiter).filter(Boolean);
+  if (platform === "win32") dirs.unshift(cwd || ".");
+  if (!dirs.length) return null;
+  return dirs.some((dir) => candidates(join(dir, name)).some(isFile)) ? null : name;
+}
+
+function envValue(env, key) {
+  const found = Object.keys(env || {}).find((name) => name.toUpperCase() === key);
+  return found ? env[found] : undefined;
+}
 
 export function environmentProblem(exitCode, output = "", error = null) {
   if (error && error.code === "ENOENT") return { kind: "shell-missing", detail: error.message };
