@@ -311,7 +311,7 @@ test("a check that cannot start is an environment error: exit 4, nothing recorde
   assert.equal(verified.json.environment, true);
   assert.equal(verified.json.next, "fix-environment");
   assert.match(verified.json.hint, /Dependências de ambiente/);
-  if (process.platform !== "win32") assert.deepEqual(verified.json.missing, ["agent-kit-no-such-tool-xyz"]);
+  assert.deepEqual(verified.json.missing, ["agent-kit-no-such-tool-xyz"]);
   const status = await wf(root, "status", "r1");
   const task = status.json.tasks?.find?.((entry) => entry.id === "1.0") || status.json.tasks?.["1.0"];
   assert.equal(task.state, "testing");
@@ -347,4 +347,22 @@ test("a long brief goes to T3 by file: the call carries a pointer with the absol
   assert.match(dispatched.json.call.args.task, /Leia o arquivo inteiro/);
   assert.ok(dispatched.json.call.args.task.includes(join(root, dispatched.json.briefPath)));
   assert.ok(dispatched.json.call.args.task.length < 1000);
+});
+
+test("a missing program is found by a PATH lookup, so localized shells and cmd.exe exit codes do not matter", async () => {
+  const { missingProgram } = await import("../src/core/verify.js");
+  const root = await mkdtemp(join(tmpdir(), "agent-kit-path-"));
+  await mkdir(join(root, "bin"));
+  await writeFile(join(root, "bin", "pnpm.CMD"), "@echo off\n");
+  await writeFile(join(root, "bin", "tool"), "#!/bin/sh\n");
+  const win = { cwd: root, platform: "win32", env: { Path: join(root, "bin"), PATHEXT: ".EXE;.CMD" } };
+  assert.equal(missingProgram("pnpm test --filter api", win), null);
+  assert.equal(missingProgram("pnpmx test", win), "pnpmx");
+  assert.equal(missingProgram("echo ok", win), null);
+  const posix = { cwd: root, platform: "linux", env: { PATH: join(root, "bin") } };
+  assert.equal(missingProgram("tool --run", posix), null);
+  assert.equal(missingProgram("CI=1 tool", posix), null);
+  assert.equal(missingProgram("./bin/tool", posix), null);
+  assert.equal(missingProgram("./bin/nope", posix), "./bin/nope");
+  assert.equal(missingProgram("$TOOL run", posix), null);
 });

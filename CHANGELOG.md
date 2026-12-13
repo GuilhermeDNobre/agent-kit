@@ -46,6 +46,8 @@ and agents that talk through files.
 - **Environment errors are not check failures.** A check that cannot start (exit 127 / 9009,
   "command not found") makes `wf verify` exit **4** with `next: "fix-environment"` and the missing
   tool; nothing is recorded and no fix attempt is spent. Fix the machine and verify again.
+  The first program of each check is looked up on PATH before it runs (PATHEXT on Windows), so
+  this works with localized shells and with `cmd /c`, which exits 1 for an unknown command.
 - **Briefs by file on T3.** Briefs over `runtimes.t3.inlineBriefMax` (12 000 characters) reach
   `delegate_task` as a short pointer (absolute path + sha256); the call prints `briefFile`.
   `runtimes.t3.briefDelivery`: `auto` (default), `file`, `inline`. Task documents are inlined up to
