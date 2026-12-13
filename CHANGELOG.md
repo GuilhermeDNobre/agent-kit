@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 — unreleased
+## 0.5.0 — 2026-12-13
 
 Inspired by the *estrutura-agentes* method: ceremony proportional to the work, specialist roles,
 and agents that talk through files.
@@ -66,7 +66,7 @@ and agents that talk through files.
   Carbon > Neon > Hydrogen) and honours a model the user excludes.
 
 
-## 0.4.0 — unreleased
+## 0.4.0 — 2026-11-25
 
 ### Changed
 
@@ -98,7 +98,7 @@ and agents that talk through files.
   the user to create it once; the T3 route passes `project` on every `create_issue`.
 - `agent-kit runtime detect [--t3-tools]` and `agent-kit runtime set <t3|orca>`.
 
-## 0.3.0 — unreleased
+## 0.3.0 — 2026-11-23
 
 ### Added
 
